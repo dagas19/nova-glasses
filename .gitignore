@@ -1,0 +1,26 @@
+# Secrets and personal settings: never in the repo, each has an .example twin
+.env
+.env.*
+!.env.example
+*.properties
+!gradle.properties
+!gradle-wrapper.properties
+*.pem
+*.key
+*.keystore
+*.jks
+.secrets/
+
+# Private working notes
+/notes/
+
+# Build output
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+node_modules/
+.DS_Store
+.idea/
+*.iml
