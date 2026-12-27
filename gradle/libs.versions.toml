@@ -1,0 +1,31 @@
+[versions]
+java = "17"
+android-compile = "35"
+android-min = "31"
+android-target = "28"
+
+kotlin = "2.5.0"
+android-plugin = "8.13.2"
+serialization = "1.13.0"
+# From 5.4 on it needs a newer Android kit than android-compile.
+okhttp = "5.3.2"
+ktor = "3.6.3"
+slf4j = "2.0.20"
+junit = "4.13.2"
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+android-application = { id = "com.android.application", version.ref = "android-plugin" }
+
+[libraries]
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+ktor-server-websockets = { module = "io.ktor:ktor-server-websockets", version.ref = "ktor" }
+ktor-tls-certificates = { module = "io.ktor:ktor-network-tls-certificates", version.ref = "ktor" }
+ktor-server-test = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+junit = { module = "junit:junit", version.ref = "junit" }

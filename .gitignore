@@ -1,4 +1,4 @@
-# Secrets and personal settings: never in the repo, each has an .example twin
+# Secrets and personal settings: never in the repo
 .env
 .env.*
 !.env.example
@@ -16,6 +16,7 @@
 
 # Build output
 build/
+/shots/
 .gradle/
 .kotlin/
 *.apk

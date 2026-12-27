@@ -1,0 +1,117 @@
+package io.github.dagas19.glasses.core.lens
+
+import io.github.dagas19.glasses.core.link.Link
+import io.github.dagas19.glasses.core.wire.Listen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val HOME = "home"
+private const val READY = "Tap to start"
+private const val RUNNING = "Tap to pause"
+private const val PAUSED = "Tap to go on"
+private const val STATUS = "Tap for settings"
+private const val PICK = "Tap to change"
+private const val CHANGE = "Tap when done"
+private const val HELLO = "Hello."
+private const val THREE = "Tap to begin"
+private const val TEXT = "Tap for the next page"
+private const val MARK = "mark"
+private const val OFF = "off"
+
+class MovesTest {
+    private val long = "word ".repeat(80)
+
+    /** From, the way there, then what tap, double tap, forward, back and long press lead to. */
+    private val table: List<Pair<() -> Wearer, List<String>>> = listOf(
+        { Wearer(emptyMap()) } to listOf(THREE, OFF, THREE, MARK, MARK),
+        { Wearer(emptyMap()).apply { does(Move.TAP) } } to listOf(HOME, HELLO, MARK, HELLO, MARK),
+        { Wearer() } to listOf(MARK, OFF, READY, MARK, MARK),
+        { Wearer().apply { card(long) } } to listOf(TEXT, OFF, READY, MARK, MARK),
+        { Wearer().apply { card(long); does(Move.TAP) } } to listOf("Page 2 of 4", HOME, MARK, MARK, MARK),
+        { Wearer().apply { card("Hi"); does(Move.TAP) } } to listOf(MARK, HOME, MARK, MARK, MARK),
+        { Wearer().apply { does(Move.FORWARD) } } to listOf(RUNNING, HOME, STATUS, HOME, MARK),
+        { Wearer(link = Link.NOT_PAIRED).apply { does(Move.FORWARD) } } to listOf(MARK, HOME, STATUS, HOME, MARK),
+        { Wearer().apply { starts(); line(1, 1, "", "Hello there.", open = false); after(200) } } to listOf(PAUSED, READY, MARK, MARK, MARK),
+        { threePeople() } to listOf(PAUSED, READY, MARK, "newer", MARK),
+        { long(threePeople()) } to listOf(PAUSED, READY, MARK, "newer", MARK),
+        { long(threePeople()).apply { does(Move.BACK, Move.BACK) } } to listOf(PAUSED, READY, "newer", "newer", MARK),
+        { long(threePeople()).apply { does(Move.TAP) } } to listOf(RUNNING, READY, MARK, "newer", MARK),
+        { Wearer().apply { does(Move.FORWARD, Move.FORWARD) } } to listOf(PICK, HOME, MARK, READY, MARK),
+        { Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP) } } to listOf(CHANGE, STATUS, MARK, PICK, MARK),
+        { Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.TAP) } } to listOf(PICK, PICK, "8 of 15", "6 of 15", MARK),
+    )
+
+    private fun long(w: Wearer) = w.apply {
+        repeat(12) {
+            after(3000)
+            line(10 + it, it % 2 + 1, "", "This is what was said as number $it.", open = false)
+        }
+        after(3000)
+    }
+
+    @Test
+    fun `every move on every screen does what the table says, and something is always seen`() {
+        table.forEachIndexed { row, (wearer, expected) ->
+            Move.entries.zip(expected).forEach { (move, leadsTo) ->
+                val w = wearer()
+                val before = w.scene
+                w.does(move)
+                val place = "row $row, $move"
+                assertNotEquals(place, before, w.scene)
+                when (leadsTo) {
+                    MARK -> {
+                        assertEquals(place, before.texts, w.scene.texts)
+                        w.after(700)
+                        assertEquals(place, before, w.scene)
+                    }
+                    OFF -> assertFalse(place, w.displayOn)
+                    HOME -> assertTrue("$place: ${w.words}", w.atHome)
+                    else -> assertTrue("$place: ${w.words}", w.scene.has(leadsTo))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `with the lens off only a tap does something, and it only wakes`() {
+        for (move in Move.entries - Move.TAP) {
+            val w = Wearer().apply { does(Move.DOUBLE_TAP, move) }
+            assertFalse("$move", w.displayOn)
+        }
+        val w = Wearer().apply { does(Move.DOUBLE_TAP, Move.TAP) }
+        assertTrue(w.displayOn)
+        assertTrue(w.words, w.scene.has(READY))
+        assertEquals(0, w.microphoneOpened)
+    }
+
+    @Test
+    fun `waking lands on what was in use in the last 10 minutes`() {
+        val soon = threePeople().apply { does(Move.TAP); after(25_000); after(500_000); does(Move.TAP) }
+        assertTrue(soon.words, soon.scene.has(PAUSED) && soon.scene.has("I can drive"))
+        val late = threePeople().apply { does(Move.TAP); after(25_000); after(700_000); does(Move.TAP) }
+        assertTrue(late.words, late.scene.has(READY))
+    }
+
+    @Test
+    fun `the first run comes once`() {
+        val w = Wearer(emptyMap()).apply { does(Move.TAP, Move.TAP) }
+        assertTrue(Wearer(w.saves.associate { it.name to it.value }).atHome)
+    }
+
+    @Test
+    fun `settings are kept, shown and sent`() {
+        val w = Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.TAP, Move.FORWARD, Move.TAP) }
+        assertEquals(8 / 15f, w.brightness.last())
+        w.does(Move.BACK, Move.BACK, Move.BACK, Move.TAP)
+        repeat(4) { w.does(Move.FORWARD) }
+        w.does(Move.TAP, Move.DOUBLE_TAP, Move.BACK, Move.TAP)
+        assertEquals(Listen(true, listOf("tl", "en"), "en"), w.sent.last())
+
+        val next = Wearer(welcomed + w.saves.associate { it.name to it.value }).apply { does(Move.FORWARD) }
+        assertTrue(next.words, next.scene.has("From: Tagalog"))
+        assertEquals(8 / 15f, next.brightness.last())
+    }
+}

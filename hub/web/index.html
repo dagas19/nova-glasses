@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>Browser lens</title>
+    <link rel="stylesheet" href="lens.css">
+    <script src="lens.js" defer></script>
+</head>
+<body>
+<main>
+    <figure>
+        <canvas id="lens" role="img" aria-label="The lens"></canvas>
+        <figcaption id="state">Connecting to the hub ...</figcaption>
+    </figure>
+    <div>
+        <h1>This is what you see in the glasses</h1>
+        <p>You can try everything here. You do not need glasses.</p>
+
+        <h2>1. See captions</h2>
+        <button id="sample" disabled>Play a sample talk</button>
+        <p>A short saved talk. The lens shows it in your language.</p>
+
+        <h2>2. Try it with your own voice</h2>
+        <button id="microphone" disabled>Use this computer's microphone</button>
+        <p id="microphone-state">The microphone is off.</p>
+
+        <h2>3. Move around</h2>
+        <div class="keys">
+            <button data-move="BACK" disabled><kbd>&larr;</kbd> Swipe back</button>
+            <button data-move="FORWARD" disabled><kbd>&rarr;</kbd> Swipe forward</button>
+            <button data-move="TAP" disabled><kbd>Enter</kbd> Tap</button>
+            <button data-move="DOUBLE_TAP" disabled><kbd>Esc</kbd> Double tap</button>
+        </div>
+        <p>Use the keys or click. On the glasses you do this on the side of the frame.</p>
+
+        <h2>4. Send a text to the lens</h2>
+        <p>Type this in a terminal, in the project's folder:</p>
+        <pre>cli/nova send "Dinner is ready"</pre>
+    </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,40 @@
+#!/bin/sh
+# Sends a text to the glasses, through the hub on this computer.
+
+key="${NOVA_KEY_FILE:-$HOME/.nova-glasses/send-key}"
+hub="http://127.0.0.1:${NOVA_PORT:-8480}"
+
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+# -q and --noproxy: no personal curl setting may carry the key to another computer.
+# The key is read from its file by curl, so it is not in the list of running programs.
+ask() {
+    [ -r "$key" ] || fail "There is no key yet. Start the hub once, then try again."
+    answer=$(curl -q --noproxy '*' --silent --max-time 10 -H "@$key" -w '\n%{http_code}' "$@")
+    case $? in
+        0) ;;
+        7) fail "The hub is not running on this computer." ;;
+        *) fail "The hub did not answer." ;;
+    esac
+    case $answer in
+        *200) printf '%s\n' "${answer%????}" ;;
+        *) fail "${answer%????}" ;;
+    esac
+}
+
+case "$1" in
+    send)
+        shift
+        [ -n "$*" ] || fail 'Write the text too: nova send "Dinner is ready"'
+        printf '%s' "$*" | ask -H "Content-Type: text/plain; charset=utf-8" --data-binary @- "$hub/send"
+        ;;
+    status)
+        ask "$hub/status"
+        ;;
+    *)
+        fail 'Use: nova send "your text"   or   nova status'
+        ;;
+esac

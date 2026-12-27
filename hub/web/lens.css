@@ -1,0 +1,29 @@
+@font-face { font-family: "Lens"; src: url("font/AtkinsonHyperlegibleNext-Medium.ttf"); }
+
+body { margin: 0; background: #1c1f1d; color: #e8ece9; font: 17px/1.45 system-ui, sans-serif; }
+main { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; align-items: flex-start; padding: 24px; }
+main > div { flex: 0 1 400px; }
+
+figure { margin: 0; width: 480px; max-width: 100%; background: #000; border-radius: 12px; overflow: hidden; }
+canvas { display: block; width: 100%; aspect-ratio: 480 / 640; }
+figcaption { padding: 8px 16px; background: #2a2e2b; min-height: 1.45em; }
+
+h1 { margin: 0; font-size: 26px; line-height: 1.2; }
+h2 { margin: 22px 0 8px; font-size: 18px; }
+p { margin: 6px 0; color: #b9c1bb; }
+pre { margin: 6px 0; padding: 10px 12px; background: #000; border-radius: 8px; font-size: 15px; overflow-x: auto; }
+
+button {
+    padding: 10px 14px; border: 1px solid #56605a; border-radius: 8px;
+    background: #2a2e2b; color: inherit; font: inherit; cursor: pointer;
+}
+button:hover:enabled:not(.on) { background: #38403b; }
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible { outline: 3px solid #7fe39a; }
+button.on { background: #7fe39a; border-color: #7fe39a; color: #000; }
+.keys { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.keys button { display: flex; gap: 8px; text-align: left; }
+kbd { min-width: 42px; font: inherit; color: #7fe39a; }
+
+#microphone.on { background: #ff6b5e; border-color: #ff6b5e; }
+#microphone-state.on { color: #ff8a80; font-weight: 600; }
