@@ -1,20 +1,30 @@
 # Nova Glasses
 
-A home screen, live translator and voice assistant that runs on Rokid Glasses themselves, with no phone app in between.
+**A free, open source app for Rokid Glasses.**
+It runs on the glasses themselves. You will not need a phone app open.
 
-Status: v0.1 in progress. Nothing to install yet.
+## What it will do
 
-## What it is for
+- **Live translation.** Read what people around you are saying, while they are still talking.
+- **Talk to your AI.** Ask out loud. Hear the answer and see it on the lens.
+- **Send anything to your glasses.** Text, pictures or progress, from your computer or phone.
 
-- **Live translation:** read what 1-3 people are saying while they are still talking.
-- **Talk to your own AI:** hands-free, with your computer and phone within its reach.
-- **Send anything to the lens, instantly:** text, images, progress and status windows.
+## Can I use it now?
 
-## Principles
+Not yet. We are building the first version, v0.1.
+To hear when it is ready, press **Watch > Custom > Releases** at the top of this page.
 
-- Runs on the glasses. The phone is needed only to install it.
-- Instant: every feature has a speed target and is measured against it.
-- Battery first: nothing stays on that is not being used.
-- Your keys and your data stay on your own devices.
+The install steps will be here.
 
-This project is not affiliated with or endorsed by Rokid.
+## Want to help?
+
+- **Have an idea or found a bug?** Open an issue.
+- **Want to write code?** Read [how to contribute](CONTRIBUTING.md) first. It takes a minute.
+
+## Good to know
+
+- No ads and no tracking.
+- You will use your own AI and translation accounts. Some of them cost money.
+- This project is not made by Rokid or connected to them.
+
+Licence: [MIT](LICENSE)
