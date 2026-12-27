@@ -38,10 +38,10 @@ class Call(
     fun heard(e: EngineEvent.Words) = worker.run {
         val before = sentences.rest
         val ended = sentences.add(e.words)
-        ended.forEach { listen(it, finished = true) }
+        ended.forEach { listen(it.text, finished = true, it.from, it.to) }
         when {
             ended.isNotEmpty() || sentences.rest != before -> {
-                listen(sentences.rest, finished = false)
+                listen(sentences.rest, finished = false, sentences.restBy)
                 waitForPause()
             }
             pauseIsOver && !sentences.canChange -> endSentence()
@@ -57,6 +57,7 @@ class Call(
             return@run
         }
         exchange.stop()
+        wake.settled()
         if (exchange.named && !stopped) wake.answered(clock())
     }
 
@@ -82,13 +83,16 @@ class Call(
     private fun endSentence() {
         pause?.cancel()
         pauseIsOver = false
-        listen(sentences.end(), finished = true)
+        sentences.end().let { listen(it.text, finished = true, it.from, it.to) }
     }
 
-    private fun listen(text: String, finished: Boolean) {
-        if (text.none(Char::isLetterOrDigit)) return
+    private fun listen(text: String, finished: Boolean, from: String?, to: String? = from) {
         val calling = newest?.takeIf { it.isCalling }
-        when (val heard = wake.heard(text, finished, clock())) {
+        if (text.none(Char::isLetterOrDigit)) {
+            wake.nothing()?.let { (calling ?: begin()).asks(it) }
+            return
+        }
+        when (val heard = wake.heard(text, finished, clock(), from, to)) {
             is Heard.Calling -> (calling ?: begin().also { brain.getReady() }).calls(heard.soFar)
             is Heard.Request -> (calling ?: begin()).asks(heard)
             null -> calling?.giveUp()
@@ -104,6 +108,9 @@ class Call(
     private inner class Exchange(val id: Int) {
         private var ask = ""
         private var say = ""
+
+        /** What Nova does. The lens shows it until the answer begins. */
+        private var busy = ""
         private var done = false
         var soundIsOver = false
             private set
@@ -145,9 +152,10 @@ class Call(
         fun asks(request: Heard.Request) {
             ask = request.text
             limit?.cancel()
-            val command = commandIn(ask)
+            val command = commandIn(ask)?.takeIf { request.named || it !in PICTURE }
             if (command != null) {
                 giveUp()
+                wake.settled()
                 return out(Do(command))
             }
             asked = true
@@ -178,7 +186,11 @@ class Call(
         }
 
         private fun on(event: BrainEvent) = when (event) {
-            is BrainEvent.Words -> answer(guard.add(event.text))
+            is BrainEvent.Words -> {
+                wake.settled()
+                answer(guard.add(event.text))
+            }
+            is BrainEvent.Busy -> waitFor(event.text)
             is BrainEvent.Failed -> {
                 answer(guard.end())
                 answer(if (say.isBlank()) event.text else "\n${event.text}")
@@ -188,6 +200,12 @@ class Call(
                 answer(guard.end())
                 end()
             }
+        }
+
+        /** It is not spoken: from the first sound to the end of the answer the glasses do not listen. */
+        private fun waitFor(work: String) {
+            busy = work
+            show()
         }
 
         private fun answer(words: String) {
@@ -218,7 +236,7 @@ class Call(
         }
 
         private fun tell() {
-            val news = Nova(id, ask, say, done)
+            val news = Nova(id, ask, if (done) say else say.ifEmpty { busy }, done)
             if (news == told) return
             told = news
             toldAt = clock()
@@ -247,7 +265,27 @@ class Call(
             "stop" to "stop",
             "stop translating" to "stop",
             "stop translation" to "stop",
+            "move up" to "up",
+            "move it up" to "up",
+            "higher" to "up",
+            "move down" to "down",
+            "move it down" to "down",
+            "lower" to "down",
+            "bigger" to "bigger",
+            "bigger text" to "bigger",
+            "make it bigger" to "bigger",
+            "smaller" to "smaller",
+            "smaller text" to "smaller",
+            "make it smaller" to "smaller",
+            "brighter" to "brighter",
+            "make it brighter" to "brighter",
+            "darker" to "darker",
+            "make it darker" to "darker",
+            "dimmer" to "darker",
         )
+
+        /** After an answer a word like "lower" may be meant for somebody else, so these need the name. */
+        private val PICTURE = setOf("up", "down", "bigger", "smaller", "brighter", "darker")
         private val BETWEEN_WORDS = Regex("""[^\p{L}\p{N}]+""")
 
         private fun commandIn(request: String): String? {

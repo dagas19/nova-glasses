@@ -1,5 +1,6 @@
 package io.github.dagas19.glasses.hub.call
 
+import io.github.dagas19.glasses.hub.call.BrainEvent.Busy
 import io.github.dagas19.glasses.hub.call.BrainEvent.Done
 import io.github.dagas19.glasses.hub.call.BrainEvent.Failed
 import io.github.dagas19.glasses.hub.call.BrainEvent.Words
@@ -51,7 +52,8 @@ class ClaudeBrainTest {
         ask()
         program.send("not json")
         program.send("""{"type":"system","subtype":"init","tools":[]}""")
-        program.send("""{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}""")
+        program.thinks()
+        program.send("""{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text","text":""}}}""")
         program.send("""{"type":"assistant","message":{"content":[{"type":"text","text":"Noon."}]}}""")
         assertEquals(emptyList<BrainEvent>(), events)
     }
@@ -90,7 +92,7 @@ class ClaudeBrainTest {
     }
 
     @Test
-    fun `without a word for 10 seconds the request ends, and the next one gets a new program`() {
+    fun `without a line for 10 seconds the request ends, and the next one gets a new program`() {
         ask()
         worker.forward(9_999)
         assertEquals(emptyList<BrainEvent>(), events)
@@ -115,6 +117,84 @@ class ClaudeBrainTest {
         program.end()
         assertEquals(Done, events.last())
         assertEquals(1, programs.started.size)
+    }
+
+    @Test
+    fun `thinking is a sign of life, but after 2 minutes the request ends anyway`() {
+        ask()
+        repeat(13) {
+            worker.forward(9_000)
+            program.thinks()
+        }
+        worker.forward(2_999)
+        assertEquals(emptyList<BrainEvent>(), events)
+        worker.forward(1)
+        assertEquals(listOf(Failed(ClaudeBrain.SLOW)), events)
+        assertTrue(program.closed)
+    }
+
+    @Test
+    fun `a line that is not for us and cannot be read is no sign of life`() {
+        ask()
+        worker.forward(9_000)
+        program.send("not json")
+        worker.forward(1_000)
+        assertEquals(listOf(Failed(ClaudeBrain.SLOW)), events)
+    }
+
+    @Test
+    fun `the first search is told, and a search may be silent for 30 seconds`() {
+        ask()
+        program.searches()
+        program.searches()
+        worker.forward(29_999)
+        assertEquals(listOf(Busy(ClaudeBrain.SEARCHING)), events)
+
+        program.goesOn()
+        worker.forward(9_999)
+        program.words("Noon.")
+        program.end()
+        assertEquals(listOf(Busy(ClaudeBrain.SEARCHING), Words("Noon."), Done), events)
+
+        events.clear()
+        ask()
+        program.searches()
+        worker.forward(30_000)
+        assertEquals(listOf(Busy(ClaudeBrain.SEARCHING), Failed(ClaudeBrain.SLOW)), events)
+    }
+
+    @Test
+    fun `after the results 10 seconds of silence are too long again`() {
+        ask()
+        program.searches()
+        program.goesOn()
+        worker.forward(10_000)
+        assertEquals(Failed(ClaudeBrain.SLOW), events.last())
+    }
+
+    @Test
+    fun `words before a search do not stick to the words after it`() {
+        ask()
+        program.words("Let me look.")
+        program.searches()
+        program.goesOn()
+        program.words("Noon.")
+        assertEquals("Let me look. Noon.", events.filterIsInstance<Words>().joinToString("") { it.text })
+    }
+
+    @Test
+    fun `a search that does not stop holds the next request for 5 seconds only`() {
+        ask("Who won?")
+        program.searches()
+        ask()
+        worker.forward(4_000)
+        program.thinks()
+        assertEquals(1, programs.started.size)
+        worker.forward(1_000)
+        assertTrue(programs.started[0].closed)
+        assertEquals(listOf(request("What time is it?")), program.written)
+        program.words("Noon.")
+        assertEquals(listOf(Busy(ClaudeBrain.SEARCHING), Words("Noon.")), events)
     }
 
     @Test
@@ -219,10 +299,24 @@ class ClaudeBrainTest {
     }
 
     @Test
-    fun `the program gets no tools and no way around a question`() {
-        val command = claudeCommand("haiku")
-        assertEquals("", command[command.indexOf("--tools") + 1])
-        assertTrue(command.containsAll(listOf("--strict-mcp-config", "--safe-mode", "--restricted", "--no-session-persistence")))
-        assertFalse(command.any { "dangerously" in it || "permission" in it || "allowedTools" == it.trimStart('-') })
+    fun `the program can search the web, and gets no other tool and no way around a question`() {
+        Mind.entries.forEach { mind ->
+            val command = claudeCommand(mind)
+            fun valuesOf(name: String) = command.drop(command.indexOf(name) + 1).takeWhile { !it.startsWith("--") }
+            assertEquals(listOf("WebSearch"), valuesOf("--tools"))
+            assertEquals(listOf("WebSearch"), valuesOf("--allowedTools"))
+            assertEquals(listOf("mcp__*"), valuesOf("--disallowedTools"))
+            assertTrue(command.containsAll(listOf("--strict-mcp-config", "--safe-mode", "--restricted", "--no-session-persistence")))
+            assertFalse(command.any { "dangerously" in it || "permission" in it })
+        }
+    }
+
+    @Test
+    fun `only the quick Claude is told how to ask the strong one`() {
+        fun rulesOf(mind: Mind) = claudeCommand(mind).let { it[it.indexOf("--system-prompt") + 1] }
+        assertTrue(TwoBrains.MARK in rulesOf(Mind.QUICK))
+        assertFalse("THINK" in rulesOf(Mind.STRONG))
+        assertTrue(claudeCommand(Mind.QUICK).containsAll(listOf("sonnet", "low")))
+        assertTrue(claudeCommand(Mind.STRONG).containsAll(listOf("opus", "high")))
     }
 }

@@ -13,7 +13,7 @@ private const val ARROW = 60f
 
 private const val FINISHED_ROWS = 3
 private const val OLDER_ROWS = 3
-private const val HIGHEST = 216f
+private const val HIGHEST = 270f
 
 private const val KEEP_LINES = 100
 private const val LINES_TOGETHER = 6
@@ -200,11 +200,14 @@ internal class Captions(private val widths: FontWidths) {
         (missedAt + MISSED_SHOWN_MS).takeIf { missed > 0 },
     )
 
+    /** Never more rows than are shown, or some would be skipped. */
+    private val olderStep get() = minOf(OLDER_ROWS, mostRows(Look.BASE) - 1)
+
     /** False when there is nothing older. */
     fun older(): Boolean {
         val end = olderEnd ?: bottom
         if (olderEnd == null && top <= first) return false
-        val next = maxOf(end - OLDER_ROWS, first + mostRows(Look.BASE) - 1)
+        val next = maxOf(end - olderStep, first + mostRows(Look.BASE) - 1)
         if (next >= end) return false
         olderEnd = next
         missed = 0
@@ -214,7 +217,7 @@ internal class Captions(private val widths: FontWidths) {
     /** False when the newest are shown already. */
     fun newer(): Boolean {
         val end = olderEnd ?: return false
-        olderEnd = (end + OLDER_ROWS).takeIf { it < bottom }
+        olderEnd = (end + olderStep).takeIf { it < bottom }
         return true
     }
 
@@ -355,6 +358,7 @@ internal class Captions(private val widths: FontWidths) {
 
     /** [base] = where the last row stands. [asleep] = nobody listens now. */
     fun draw(page: Page, base: Float, asleep: Boolean) {
+        if (mostRows(base) < 1) return
         val older = olderEnd
         if (older == null) {
             // The number of missed lines stands above the rows, and the status row above that.
@@ -411,7 +415,7 @@ internal class Captions(private val widths: FontWidths) {
 
     private companion object {
         const val UNSURE = "?"
-        const val ORIGINAL = 0.55f
+        const val ORIGINAL = 0.66f
         const val LINE_ABOVE = 34f
         const val MIDDLE_OF_LETTERS = 0.34f
     }

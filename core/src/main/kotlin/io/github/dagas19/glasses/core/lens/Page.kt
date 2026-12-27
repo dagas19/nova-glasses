@@ -3,14 +3,17 @@ package io.github.dagas19.glasses.core.lens
 import kotlin.math.exp
 import kotlin.math.sin
 
-/** The places and sizes all screens share. Everything rests on [FLOOR] and [BASE] and grows upward, up to [TOP]. */
+/**
+ * The places and sizes all screens share. Everything rests on [FLOOR] and [BASE] and grows upward, up to [TOP].
+ * The wearer moves the whole picture up or down to where the eye sees all of it.
+ */
 internal object Look {
     const val LEFT = 24f
     const val RIGHT = 456f
     const val ROOM = RIGHT - LEFT
 
     /** The status row: time, temperature, battery. */
-    const val TOP = 186f
+    const val TOP = 240f
 
     /** The bottom row: what this is, and what a tap does now. */
     const val FLOOR = 496f
@@ -25,8 +28,8 @@ internal object Look {
     const val SMALL = 26f
 
     const val FULL = 1f
-    const val REST = 0.78f
-    const val OLD = 0.62f
+    const val REST = 0.9f
+    const val OLD = 0.74f
     const val TRACK = 0.3f
 }
 
@@ -36,7 +39,11 @@ internal class Page(val widths: FontWidths) {
     private val strokes = mutableListOf<Scene.Stroke>()
     private var wordEnd = 0f
 
-    fun scene() = Scene(texts = texts.toList(), strokes = strokes.toList())
+    /** [lift] = how far up the whole picture goes. */
+    fun scene(lift: Float) = Scene(
+        texts = texts.map { it.copy(y = it.y - lift) },
+        strokes = strokes.map { line -> line.copy(points = line.points.map { it.copy(y = it.y - lift) }) },
+    )
 
     fun text(x: Float, y: Float, size: Float, words: String, light: Float = Look.FULL) {
         // Big letters bring some empty space on their left; without it they stand on the same edge as the small ones.

@@ -156,6 +156,12 @@ class CallTest {
         val commands = mapOf(
             "translate" to listOf("translate", "Start translating.", "Translate this, please.", "Please translate!"),
             "stop" to listOf("Stop.", "STOP TRANSLATING", "please stop translation."),
+            "up" to listOf("Move up.", "move it up", "Higher, please."),
+            "down" to listOf("Move down.", "move it down", "lower"),
+            "bigger" to listOf("Bigger.", "bigger text", "Please make it bigger."),
+            "smaller" to listOf("Smaller.", "smaller text", "make it smaller"),
+            "brighter" to listOf("Brighter!", "make it brighter"),
+            "darker" to listOf("Darker.", "make it darker", "dimmer"),
         )
         commands.forEach { (what, texts) ->
             texts.forEach { text ->
@@ -169,6 +175,69 @@ class CallTest {
         assertTrue(brain.asked.isEmpty() && sounds.isEmpty())
         hear("Nova, translate good morning.")
         assertEquals(listOf("translate good morning."), brain.asked)
+    }
+
+    @Test
+    fun `without the name nobody changes the picture`() {
+        hear("Nova, what time is it?")
+        say("Noon.")
+        answer(BrainEvent.Done)
+        speak(100)
+        played(7)
+        hear("Lower.")
+        worker.forward(Call.PAUSE_MS)
+        assertTrue(sent.none { it is Do })
+        assertEquals("Lower.", brain.asked.last())
+    }
+
+    private fun hearFrom(mark: String, text: String, final: Boolean = true) {
+        call.heard(EngineEvent.Words(listOf(Word(text, null, null, mark, final, WordKind.AS_IS, "en"))))
+        worker.settle()
+    }
+
+    @Test
+    fun `a request may have more than one sentence`() {
+        hear("Nova, think hard. ")
+        assertEquals(listOf("think hard."), brain.asked)
+        worker.forward(300)
+        hear("Plan three", final = false)
+        assertEquals("nobody answers half a request", 1, brain.stops)
+        assertEquals(Nova(8, "think hard. Plan three", "", false), sent.last())
+        worker.forward(500)
+        hear("Plan three days in Tokyo.")
+        assertEquals(listOf("think hard.", "think hard. Plan three days in Tokyo."), brain.asked)
+        worker.forward(WakeWord.GOES_ON_MS + 1)
+        hear(" It is late.")
+        assertEquals(2, brain.asked.size)
+    }
+
+    @Test
+    fun `another speaker and what is said during the answer are no part of the request`() {
+        hear("Nova, what time is it?")
+        hearFrom("2", " I am hungry.")
+        assertEquals(listOf("what time is it?"), brain.asked)
+        hear(" Nova, what day is it?")
+        say("Monday.")
+        hear(" I thought so.")
+        assertEquals(listOf("what time is it?", "what day is it?"), brain.asked)
+        assertEquals(1, brain.stops)
+    }
+
+    @Test
+    fun `after a command the next sentence is not for Nova`() {
+        hear("Nova, translate.")
+        hear(" Where is the station?")
+        assertTrue(brain.asked.isEmpty())
+    }
+
+    @Test
+    fun `a next sentence that the engine takes back does not lose the request`() {
+        hear("Nova, what time is it?")
+        hear(" And", final = false)
+        assertEquals(1, brain.stops)
+        call.heard(EngineEvent.Words(emptyList()))
+        worker.settle()
+        assertEquals(listOf("what time is it?", "what time is it?"), brain.asked)
     }
 
     @Test
@@ -203,6 +272,35 @@ class CallTest {
         say("It is")
         answer(BrainEvent.Failed("Too slow."))
         assertEquals(Nova(8, "and now?", "It is\nToo slow.", true), sent.last())
+    }
+
+    @Test
+    fun `what Nova does is shown until the answer takes its place, and never spoken`() {
+        hear("Nova, who won?")
+        worker.forward(100)
+        answer(BrainEvent.Busy("Searching the web."))
+        assertEquals(Nova(7, "who won?", "Searching the web.", false), sent.last())
+        worker.forward(20_000)
+        assertTrue("the glasses still listen", voice.said.isEmpty() && sounds.isEmpty())
+
+        say("Ann won. ")
+        worker.forward(100)
+        assertEquals(Nova(7, "who won?", "Ann ", false), sent.last())
+        answer(BrainEvent.Busy("Searching again."), BrainEvent.Done)
+        speak(200)
+        assertEquals(Nova(7, "who won?", "Ann won. ", true), sent.last())
+        assertEquals(listOf("Ann won."), voice.said.map { it.text })
+        assertEquals(listOf(7 to 200, 7 to 0), sounds)
+    }
+
+    @Test
+    fun `what Nova does is not in an answer that has no words`() {
+        hear("Nova, who won?")
+        answer(BrainEvent.Busy("Searching the web."), BrainEvent.Failed("Too slow."))
+        assertEquals("Too slow.", (sent.last() as Nova).say)
+        hear("Nova, who won?")
+        answer(BrainEvent.Busy("Searching the web."), BrainEvent.Done)
+        assertEquals(Nova(8, "who won?", "", true), sent.last())
     }
 
     @Test

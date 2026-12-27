@@ -13,7 +13,7 @@ class SentencesTest {
     private fun word(text: String, final: Boolean = true, kind: WordKind = WordKind.AS_IS, mark: String = "1") =
         Word(text, null, null, mark, final, kind, "en")
 
-    private fun add(vararg words: Word) = sentences.add(words.toList())
+    private fun add(vararg words: Word) = sentences.add(words.toList()).map { it.text }
 
     @Test
     fun `parts of words become sentences, and translations are left out`() {
@@ -34,7 +34,7 @@ class SentencesTest {
         assertEquals("Nova, what time", sentences.rest)
         add(word(" time"))
         assertFalse(sentences.canChange)
-        assertEquals("Nova, what time", sentences.end())
+        assertEquals("Nova, what time", sentences.end().text)
         assertEquals("", sentences.rest)
     }
 
@@ -65,5 +65,15 @@ class SentencesTest {
         assertEquals("Really Nova", sentences.rest)
         assertEquals(listOf("Really."), add(word("."), word("Nova", mark = "2"), word(",", mark = "2")))
         assertEquals(" Nova,", sentences.rest)
+    }
+
+    @Test
+    fun `a sentence knows who began it and who ended it`() {
+        val first = sentences.add(listOf(word("Nova, think", mark = "1"), word(" hard.", mark = "2"), word(" Plan", mark = "3")))
+        assertEquals(listOf(Sentence("Nova, think hard.", "1", "2")), first)
+        assertEquals("3", sentences.restBy)
+        sentences.clear()
+        sentences.add(listOf(word("Plan", final = false, mark = "2")))
+        assertEquals("2", sentences.restBy)
     }
 }

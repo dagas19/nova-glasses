@@ -24,6 +24,8 @@ private const val MARK_MS = 600L
 private const val TEXT_EVERY_MS = 100L
 private const val NOBODY_MS = 10_000L
 private const val LINK_LOST_MS = 2_000L
+/** One step is hard to see, and nobody wants to say it six times. */
+private const val SAID_STEPS = 2
 private const val WEATHER_MS = 2 * 3_600_000L
 
 /** Not a fault: the engine rests until somebody speaks. */
@@ -218,13 +220,13 @@ class NovaLens(private val widths: FontWidths) : Lens {
             screen == Screen.HELLO -> if (step > 0) screen = Screen.THREE_MOVES
             screen == Screen.THREE_MOVES -> if (step < 0) screen = Screen.HELLO
             screen == Screen.TRANSLATE && talk != Talk.READY -> if (step > 0) captions.newer() else captions.older()
-            screen == Screen.SETTINGS && changing -> change(step)
+            screen == Screen.SETTINGS && changing -> change(option, step)
             screen == Screen.SETTINGS -> neighbour(Option.entries, option, step)?.let { option = it }
             screen in row -> neighbour(row, screen, step)?.let { screen = it }
         }
     }
 
-    private fun change(step: Int) {
+    private fun change(option: Option, step: Int) {
         if (!options.change(option, step)) return
         effects += options.save(option)
         if (option == Option.SIZE) captions.size = options.size
@@ -432,6 +434,9 @@ class NovaLens(private val widths: FontWidths) : Lens {
                 active()
                 stop()
             }
+            "up", "down" -> repeat(SAID_STEPS) { change(Option.HEIGHT, if (what == "up") 1 else -1) }
+            "bigger", "smaller" -> change(Option.SIZE, if (what == "bigger") 1 else -1)
+            "brighter", "darker" -> repeat(SAID_STEPS) { change(Option.BRIGHTNESS, if (what == "brighter") 1 else -1) }
         }
     }
 
@@ -513,7 +518,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
         }
         if (listening.open) p.wave()
         if (withMark && now < markUntil) mark?.let { p.heard(it) }
-        return p.scene()
+        return p.scene(options.lift)
     }
 
     private fun Page.screen() {

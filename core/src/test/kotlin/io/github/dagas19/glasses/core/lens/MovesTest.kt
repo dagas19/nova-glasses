@@ -1,6 +1,7 @@
 package io.github.dagas19.glasses.core.lens
 
 import io.github.dagas19.glasses.core.link.Link
+import io.github.dagas19.glasses.core.wire.Do
 import io.github.dagas19.glasses.core.wire.Listen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,7 +31,7 @@ class MovesTest {
         { Wearer(emptyMap()).apply { does(Move.TAP) } } to listOf(HOME, HELLO, MARK, HELLO, MARK),
         { Wearer() } to listOf(MARK, REST, READY, MARK, MARK),
         { Wearer().apply { card(long) } } to listOf(TEXT, REST, READY, MARK, MARK),
-        { Wearer().apply { card(long); does(Move.TAP) } } to listOf("Page 2 of 5", HOME, MARK, MARK, MARK),
+        { Wearer().apply { card(long); does(Move.TAP) } } to listOf("Page 2 of 7", HOME, MARK, MARK, MARK),
         { Wearer().apply { card("Hi"); does(Move.TAP) } } to listOf(MARK, HOME, MARK, MARK, MARK),
         { Wearer().apply { does(Move.FORWARD) } } to listOf(RUNNING, HOME, STATUS, HOME, MARK),
         { Wearer(link = Link.NOT_PAIRED).apply { does(Move.FORWARD) } } to listOf(MARK, HOME, STATUS, HOME, MARK),
@@ -41,7 +42,7 @@ class MovesTest {
         { long(threePeople()).apply { does(Move.TAP) } } to listOf(RUNNING, READY, MARK, "newer", MARK),
         { Wearer().apply { does(Move.FORWARD, Move.FORWARD) } } to listOf(PICK, HOME, MARK, READY, MARK),
         { Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP) } } to listOf(CHANGE, STATUS, MARK, PICK, MARK),
-        { Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.TAP) } } to listOf(PICK, PICK, "8 of 15", "6 of 15", MARK),
+        { Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.TAP) } } to listOf(PICK, PICK, "11 of 15", "9 of 15", MARK),
     )
 
     private fun long(w: Wearer) = w.apply {
@@ -114,14 +115,46 @@ class MovesTest {
     @Test
     fun `settings are kept, shown and sent`() {
         val w = Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.TAP, Move.FORWARD, Move.TAP) }
-        assertEquals(8 / 15f, w.brightness.last())
-        w.does(Move.BACK, Move.BACK, Move.BACK, Move.TAP)
+        assertEquals(11 / 15f, w.brightness.last())
+        w.does(Move.BACK, Move.BACK, Move.BACK, Move.BACK, Move.TAP)
         repeat(4) { w.does(Move.FORWARD) }
         w.does(Move.TAP, Move.DOUBLE_TAP, Move.BACK, Move.TAP)
         assertEquals(Listen(true, listOf("tl", "en"), "en"), w.sent.last())
 
         val next = Wearer(welcomed + w.saves.associate { it.name to it.value }).apply { does(Move.FORWARD) }
         assertTrue(next.words, next.scene.has("From: Tagalog"))
-        assertEquals(8 / 15f, next.brightness.last())
+        assertEquals(11 / 15f, next.brightness.last())
+    }
+
+    @Test
+    fun `the whole picture goes up and down, and stays there`() {
+        val w = Wearer()
+        val before = w.scene
+        w.hub(Do("up"))
+        assertEquals(before.texts.map { it.y - 32 }, w.scene.texts.map { it.y })
+        assertEquals(before.strokes.first().points.first().y - 32, w.scene.strokes.first().points.first().y)
+        assertEquals(LensEffect.Save("height", "6"), w.saves.last())
+        val next = Wearer(welcomed + w.saves.associate { it.name to it.value })
+        assertEquals(w.scene, next.scene)
+        repeat(20) { w.hub(Do("down")) }
+        assertEquals(before.texts.map { it.y + 48 }, w.scene.texts.map { it.y })
+    }
+
+    @Test
+    fun `text size and light can be said too`() {
+        val w = Wearer()
+        w.hub(Do("bigger"))
+        assertEquals(LensEffect.Save("captionSize", "52"), w.saves.last())
+        w.hub(Do("brighter"))
+        assertEquals(12 / 15f, w.brightness.last())
+        w.hub(Do("darker"))
+        assertEquals(10 / 15f, w.brightness.last())
+    }
+
+    @Test
+    fun `at every height the picture stays on the display`() {
+        for (height in 1..HIGHEST_PLACE) for (texts in listOf(Wearer(welcomed + ("height" to "$height")).apply { starts() }.scene.texts)) {
+            assertTrue("$height", texts.all { it.y - it.size > 0 && it.y + 10 < Scene.HEIGHT })
+        }
     }
 }

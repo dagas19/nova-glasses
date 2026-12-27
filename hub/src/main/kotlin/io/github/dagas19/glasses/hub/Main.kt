@@ -6,9 +6,9 @@ import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.hub.browser.BrowserSettings
 import io.github.dagas19.glasses.hub.browser.browserLens
 import io.github.dagas19.glasses.hub.call.Call
-import io.github.dagas19.glasses.hub.call.ClaudeBrain
 import io.github.dagas19.glasses.hub.call.MacVoice
 import io.github.dagas19.glasses.hub.call.NoVoice
+import io.github.dagas19.glasses.hub.call.TwoBrains
 import io.github.dagas19.glasses.hub.cards.SendKey
 import io.github.dagas19.glasses.hub.cards.TextCards
 import io.github.dagas19.glasses.hub.cards.sending
@@ -63,7 +63,7 @@ fun main(args: Array<String>) {
         ::println,
         { weather?.forNewLens() },
         // Seconds since 1970 are always more than the ids given before, also after a new start of the hub.
-        { out, sound -> Call(ClaudeBrain(nova), voice, nova, clock, Instant.now().epochSecond.toInt(), out, sound) },
+        { out, sound -> Call(TwoBrains(nova), voice, nova, clock, Instant.now().epochSecond.toInt(), out, sound) },
     ) { out, heard -> EngineTalkSession(engines, TalkLines(), worker, clock, out, heard) }
 
     val sendKey = SendKey.from(SendKey.usualFile())

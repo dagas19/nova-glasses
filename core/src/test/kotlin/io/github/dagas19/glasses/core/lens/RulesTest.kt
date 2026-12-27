@@ -65,7 +65,7 @@ class RulesTest {
         assertTrue(w.dim)
         assertEquals(scene, w.scene)
         w.does(Move.FORWARD)
-        assertEquals(7 / 15f, w.brightness.last())
+        assertEquals(10 / 15f, w.brightness.last())
         assertTrue("the move counts", w.scene.has("Tap to start"))
     }
 

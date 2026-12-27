@@ -18,12 +18,25 @@ class ClaudeBrain internal constructor(
     private val now: () -> ZonedDateTime,
     private val start: Start,
 ) : Brain {
-    constructor(worker: Worker, model: String = "sonnet") : this(worker, ZonedDateTime::now, claudeCode(model))
+    internal constructor(worker: Worker, mind: Mind) : this(worker, ZonedDateTime::now, claudeCode(mind))
 
     private class Turn(val request: String, val out: (BrainEvent) -> Unit) {
+        /** For the silence. */
         var limit: Waiting? = null
+
+        /** For all of it. */
+        var lastLimit: Waiting? = null
         var spoke = false
+        var searched = false
+
+        /** The results are not there yet. */
+        var searching = false
         var error: String? = null
+
+        fun endLimits() {
+            limit?.cancel()
+            lastLimit?.cancel()
+        }
     }
 
     private var program: Program? = null
@@ -47,7 +60,10 @@ class ClaudeBrain internal constructor(
     override fun ask(request: String, out: (BrainEvent) -> Unit) = worker.run {
         if (!closed) {
             drop()
-            asked = Turn(request, out).also(::watch)
+            asked = Turn(request, out).also {
+                it.lastLimit = worker.after(LONGEST_MS) { tooLate(it) }
+                watch(it)
+            }
             next()
             forgetLater()
         }
@@ -67,8 +83,8 @@ class ClaudeBrain internal constructor(
     override fun close() = worker.run {
         closed = true
         forgetting?.cancel()
-        asked?.limit?.cancel()
-        working?.limit?.cancel()
+        asked?.endLimits()
+        working?.endLimits()
         asked = null
         working = null
         program?.close()
@@ -78,7 +94,10 @@ class ClaudeBrain internal constructor(
     private fun drop() {
         val turn = asked ?: return
         asked = null
-        if (working === turn) program?.write(ClaudeLine.STOP) else turn.limit?.cancel()
+        turn.endLimits()
+        if (working !== turn) return
+        program?.write(ClaudeLine.STOP)
+        turn.limit = worker.after(STOPPING_MS) { tooLate(turn) }
     }
 
     /** Two requests at once could get one answer together, so the next one waits for the end of the one before. */
@@ -107,16 +126,28 @@ class ClaudeBrain internal constructor(
         val turn = working ?: return
         val line = ClaudeLine.read(text) ?: return
         line.error?.let { turn.error = it }
-        line.words?.let {
-            turn.spoke = true
-            watch(turn)
-            if (asked === turn) turn.out(BrainEvent.Words(it))
-        }
+        if (asked === turn) goOn(turn, line)
         if (line.isEnd) {
             working = null
             end(turn, if (turn.spoke && !line.failed) BrainEvent.Done else BrainEvent.Failed(textFor(turn.error)))
             next()
         }
+    }
+
+    private fun goOn(turn: Turn, line: ClaudeLine) {
+        if (line.goesOn) turn.searching = false
+        if (line.startsSearch) {
+            turn.searching = true
+            // What comes after the search would stick to the words before it.
+            if (turn.spoke) turn.out(BrainEvent.Words(" "))
+            if (!turn.searched) turn.out(BrainEvent.Busy(SEARCHING))
+            turn.searched = true
+        }
+        line.words?.let {
+            turn.spoke = true
+            turn.out(BrainEvent.Words(it))
+        }
+        watch(turn)
     }
 
     private fun gone() {
@@ -128,10 +159,10 @@ class ClaudeBrain internal constructor(
 
     private fun watch(turn: Turn) {
         turn.limit?.cancel()
-        turn.limit = worker.after(SILENCE_MS) { tooLate(turn) }
+        turn.limit = worker.after(if (turn.searching) SEARCH_MS else SILENCE_MS) { tooLate(turn) }
     }
 
-    /** A program that says nothing for so long may never answer again. */
+    /** A program that writes nothing for so long, or never comes to an end, may never answer again. */
     private fun tooLate(turn: Turn) {
         if (working === turn) {
             working = null
@@ -143,7 +174,7 @@ class ClaudeBrain internal constructor(
     }
 
     private fun end(turn: Turn, event: BrainEvent) {
-        turn.limit?.cancel()
+        turn.endLimits()
         if (asked === turn) {
             asked = null
             turn.out(event)
@@ -155,10 +186,20 @@ class ClaudeBrain internal constructor(
     }
 
     companion object {
-        /** The longest wait for the first word, and from one word to the next. */
+        /** The longest wait for the first line, and from one line to the next. Claude also writes lines while it thinks. */
         const val SILENCE_MS = 10_000L
+
+        /** The longest silence while Claude searches the web. */
+        const val SEARCH_MS = 30_000L
+
+        /** The longest a request may take, whatever comes. */
+        const val LONGEST_MS = 120_000L
+
+        /** After a stop the program has this long to end the answer. */
+        const val STOPPING_MS = 5_000L
         const val FORGET_MS = 120_000L
 
+        const val SEARCHING = "Searching the web."
         const val SLOW = "The answer takes too long. Please ask again."
         const val GONE = "Claude stopped on the Mac. Please ask again."
         const val MISSING = "Claude Code is not installed on the Mac."

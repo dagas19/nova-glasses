@@ -18,6 +18,9 @@ import io.github.dagas19.glasses.core.wire.Who
 val welcomed = mapOf("welcomed" to "yes")
 val withoutNova = welcomed + ("nova" to "off")
 
+/** The height at which everything stands where [Look] says. */
+private val straight = mapOf("height" to "4")
+
 /** Glasses without glasses: carries out what the lens wants, with a display, a microphone and a clock of its own. */
 class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED) {
     val lens = NovaLens(letters)
@@ -53,7 +56,7 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
     val listens get() = sent.filterIsInstance<Listen>()
 
     init {
-        tell(LensEvent.Started(saved, now))
+        tell(LensEvent.Started(straight + saved, now))
         tell(LensEvent.Display(true, now))
         link(link)
         tell(LensEvent.TimeOfDay("10:24", now))

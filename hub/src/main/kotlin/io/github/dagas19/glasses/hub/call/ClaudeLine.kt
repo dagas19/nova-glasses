@@ -17,12 +17,23 @@ internal class ClaudeLine(
     @SerialName("is_error") val failed: Boolean = false,
 ) {
     @Serializable
-    class Event(val delta: Delta? = null)
+    class Event(
+        val type: String? = null,
+        val delta: Delta? = null,
+        @SerialName("content_block") val block: Block? = null,
+    )
 
     @Serializable
     class Delta(val type: String? = null, val text: String? = null)
 
+    @Serializable
+    class Block(val type: String? = null, val name: String? = null)
+
     val words get() = event?.delta?.takeIf { it.type == "text_delta" }?.text
+    val startsSearch get() = event?.block?.let { it.type == "tool_use" && it.name == WEB_SEARCH } == true
+
+    /** Claude goes on. After a search this is the first line that comes when all results are there. */
+    val goesOn get() = event?.type == "message_start"
     val isEnd get() = type == "result"
 
     companion object {

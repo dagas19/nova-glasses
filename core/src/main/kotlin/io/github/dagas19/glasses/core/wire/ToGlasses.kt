@@ -101,7 +101,10 @@ data class Weather(val temp: Int) : ToGlasses
 @SerialName("nova")
 data class Nova(val id: Int, val ask: String, val say: String, val done: Boolean) : ToGlasses
 
-/** The wearer said it instead of tapping. [what] = `translate` or `stop`. */
+/**
+ * The wearer said it instead of tapping. [what] = `translate` or `stop`, and for the picture `up`, `down`, `bigger`,
+ * `smaller`, `brighter` or `darker`.
+ */
 @Serializable
 @SerialName("do")
 data class Do(val what: String) : ToGlasses

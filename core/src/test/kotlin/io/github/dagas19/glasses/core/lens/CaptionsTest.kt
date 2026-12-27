@@ -54,7 +54,7 @@ class CaptionsTest {
 
     @Test
     fun `no finished line moves except up, by whole rows, or changes`() {
-        val scenes = talk().scenes.map { it.second }
+        val scenes = talk(5).scenes.map { it.second }
         val finished = said.map { it.dst }.toSet()
         var moves = 0
         for ((a, b) in scenes.zipWithNext()) {
@@ -80,7 +80,7 @@ class CaptionsTest {
         assertEquals(3, w.scene.texts.filter { it.size == CaptionSize.NORMAL.size && it.y < living.y }.map { it.y }.distinct().size)
         val original = w.scene.texts.first { it.text == "Tara na" }
         assertEquals(living.y, original.y)
-        assertTrue(original.light < 0.6f)
+        assertTrue(original.light < 0.7f)
     }
 
     @Test
@@ -220,6 +220,19 @@ class CaptionsTest {
         assertTrue(w.words, w.scene.has("newer"))
         w.after(20_000)
         assertTrue(w.words, w.scene.has("Something new."))
+    }
+
+    @Test
+    fun `no row is skipped on the way to the older ones, in any size`() {
+        for (size in CaptionSize.entries) {
+            val w = threePeople(size)
+            repeat(20) { w.line(10 + it, it % 2 + 1, "", "Line $it.", open = false); w.after(3_000) }
+            val seen = mutableSetOf<String>()
+            fun look() = w.scene.texts.filter { it.text.startsWith("Line") }.forEach { seen += it.text }
+            look()
+            repeat(25) { w.does(Move.BACK); look() }
+            assertEquals("$size", 20, seen.size)
+        }
     }
 
     @Test

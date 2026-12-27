@@ -7,7 +7,8 @@ private const val BODY_STEP = 41f
 private const val LIST_STEP = 54f
 
 private const val ROWS_ON_HOME = 3
-private const val ROWS_A_PAGE = 4
+private const val ROWS_A_PAGE = 3
+private const val OPTIONS_SHOWN = 4
 private const val CLOCK_ROOM = 96f
 
 /** What is wrong, and what to do about it. */
@@ -128,8 +129,8 @@ internal fun Page.notice(n: Notice): Float {
 
 internal fun Page.status(charge: Charge?, link: Link) {
     charge?.let {
-        text(Look.LEFT, 332f, Look.BIG, "${it.percent} %")
-        textTo(Look.RIGHT, 332f, Look.BODY, if (it.charging) "Charging" else "Battery", Look.REST)
+        text(Look.LEFT, 340f, Look.BIG, "${it.percent} %")
+        textTo(Look.RIGHT, 340f, Look.BODY, if (it.charging) "Charging" else "Battery", Look.REST)
     }
     val wifi = when (link) {
         Link.NO_WIFI -> "Not connected"
@@ -148,10 +149,14 @@ internal fun Page.status(charge: Charge?, link: Link) {
     }
 }
 
-/** The row you are on is bigger, not boxed. While it changes, its value stands between two arrows. */
+/**
+ * The row you are on is bigger, not boxed. While it changes, its value stands between two arrows.
+ * The height has a line above and below the picture: it is right when the eye sees both.
+ */
 internal fun Page.settings(options: Options, on: Option, changing: Boolean) {
-    for (o in Option.entries) {
-        val y = Look.BASE - LIST_STEP * (Option.entries.lastIndex - o.ordinal)
+    val first = (on.ordinal - 1).coerceIn(0, Option.entries.size - OPTIONS_SHOWN)
+    for (o in Option.entries.drop(first).take(OPTIONS_SHOWN)) {
+        val y = Look.BASE - LIST_STEP * (first + OPTIONS_SHOWN - 1 - o.ordinal)
         val size = if (o == on) Look.SAY else Look.BODY
         val light = if (o == on) Look.FULL else if (changing) Look.OLD else Look.REST
         val value = options.shown(o)
@@ -165,6 +170,9 @@ internal fun Page.settings(options: Options, on: Option, changing: Boolean) {
         val middle = y - 10
         stroke(left to middle - 7, left - 7 to middle, left to middle + 7, width = 3f)
         stroke(Look.RIGHT - 8 to middle - 7, Look.RIGHT - 1 to middle, Look.RIGHT - 8 to middle + 7, width = 3f)
+    }
+    if (on == Option.HEIGHT && changing) {
+        for (y in listOf(Look.TOP - 30, Look.FLOOR + 14)) stroke(Look.LEFT to y, Look.RIGHT to y, width = 3f)
     }
     if (on == Option.BRIGHTNESS) {
         val end = Look.LEFT + Look.ROOM * options.brightness / BRIGHTEST

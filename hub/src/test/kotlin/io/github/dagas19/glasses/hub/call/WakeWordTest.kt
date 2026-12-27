@@ -9,7 +9,7 @@ import org.junit.Test
 class WakeWordTest {
     private val wake = WakeWord()
 
-    private fun finished(text: String, atMs: Long = 0) = wake.heard(text, finished = true, atMs)
+    private fun finished(text: String, atMs: Long = 0, by: String? = null) = wake.heard(text, finished = true, atMs, by)
     private fun unfinished(text: String, atMs: Long = 0) = wake.heard(text, finished = false, atMs)
 
     @Test
@@ -52,11 +52,26 @@ class WakeWordTest {
     }
 
     @Test
+    fun `a sentence of the same speaker right after a request belongs to it, but not for ever`() {
+        val soon = WakeWord.GOES_ON_MS
+        assertEquals(Request("think hard."), finished("Nova, think hard.", 0, "1"))
+        assertNull(finished("What?", 100, "2"))
+        assertEquals(Calling("think hard. Plan"), wake.heard("Plan", finished = false, soon, "1"))
+        assertEquals(Request("think hard. Plan my day."), finished("Plan my day.", 9_000, "1"))
+        assertEquals(Request("think hard. Plan my day. It rains."), finished("It rains.", 9_000 + soon, "1"))
+        assertNull(finished("Good.", 9_001 + 2 * soon, "1"))
+
+        finished("Nova, tell me", 0, "1")
+        val all = (1..30).map { finished("more.", it * 1_000L, "1") }
+        assertEquals(WakeWord.LONGEST_MS / 1_000, all.count { it != null }.toLong())
+    }
+
+    @Test
     fun `an unfinished call shows what was said so far`() {
         assertEquals(Calling(""), unfinished("Nova", 100))
         assertEquals(Calling("what time"), unfinished("Nova, what time", 400))
         assertEquals(Request("what time is it?"), finished("Nova, what time is it?", 900))
-        assertNull(finished("It is late.", 1_000))
+        assertNull(finished("It is late.", 1_000, by = "2"))
     }
 
     @Test
@@ -72,7 +87,7 @@ class WakeWordTest {
         assertNull(finished("...", 2_000))
         assertEquals(Calling("What time"), unfinished("What time", 9_000))
         assertEquals(Request("What time is it?"), finished("What time is it?", 12_000))
-        assertNull(finished("It is late.", 12_500))
+        assertNull(finished("It is late.", 12_500, by = "2"))
     }
 
     @Test
@@ -85,7 +100,7 @@ class WakeWordTest {
     fun `for 8 seconds after an answer one sentence needs no name`() {
         wake.answered(10_000)
         assertEquals(Request("And in Oslo?", named = false), finished("And in Oslo?", 18_000))
-        assertNull(finished("Thanks.", 18_100))
+        assertNull(finished("Thanks.", 18_100, by = "2"))
 
         wake.answered(20_000)
         assertNull(finished("Let us go.", 28_001))

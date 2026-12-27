@@ -37,8 +37,13 @@ cli/nova send "Dinner is ready"
 
 Say **"Nova"** and your question, for example "Nova, how do I say thank you in Japanese?"
 You see the answer on the lens and hear it. "Nova, translate" and "Nova, stop" work too.
+
+- **It searches the web** for news, weather, prices and anything else that changes.
+- **Hard questions go to a stronger model.** Say "Nova, think hard: ..." to ask for it yourself. That takes a little longer.
+- **Is a part of the picture cut off?** Say "Nova, move up" or "Nova, move down". "Bigger", "smaller", "brighter" and "darker" work too.
+
 This needs a Mac with [Claude Code](https://claude.com/claude-code) signed in, and it counts toward your Claude plan.
-Nova cannot open or change anything. It only answers, and anybody near you can ask it.
+Nova cannot open or change anything on your computer. It answers, starts and stops the translation, and changes the picture on the lens. Anybody near you can ask it to.
 
 ## Can I use it on my glasses?
 
@@ -57,7 +62,7 @@ To hear when it is ready, press **Watch > Custom > Releases** at the top of this
 
 ## Good to know
 
-- No ads and no tracking. What the microphone hears goes to the translation service you chose. What you ask Nova goes to Claude. Nothing goes anywhere else.
+- No ads and no tracking. What the microphone hears goes to the translation service you chose. What you ask Nova goes to Claude, which may search the web for it. Nothing goes anywhere else.
 - **Nova listens for its name.** While the app is open, the microphone is on and the sound goes to the translation service, also when no captions show. That costs the same as translating, for as long as people talk near you. Switch it off in the settings on the lens.
 - The temperature is from [Open-Meteo](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), rounded, free for non-commercial use). It only gets the name of your time zone's city, or the one you write into `~/.nova-glasses/city`.
 - This project is not made by Rokid or connected to them.

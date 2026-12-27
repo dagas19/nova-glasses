@@ -102,6 +102,14 @@ internal class FakePrograms(private val worker: TestWorker) : Start {
         fun words(text: String) =
             send("""{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"$text"}}}""")
 
+        fun thinks() =
+            send("""{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}""")
+
+        fun searches() =
+            send("""{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"WebSearch"}}}""")
+
+        fun goesOn() = send("""{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}""")
+
         fun end() = send("""{"type":"result","subtype":"success","is_error":false,"result":"all of it"}""")
 
         fun stopped() = send("""{"type":"result","subtype":"error_during_execution","is_error":true}""")

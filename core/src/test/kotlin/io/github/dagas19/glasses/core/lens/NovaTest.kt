@@ -53,7 +53,7 @@ class NovaTest {
 
     @Test
     fun `Nova is switched off and on in the settings, and it is kept`() {
-        val w = Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.BACK, Move.BACK, Move.BACK, Move.BACK, Move.TAP) }
+        val w = Wearer().apply { does(Move.FORWARD, Move.FORWARD, Move.TAP, Move.BACK, Move.BACK, Move.BACK, Move.BACK, Move.BACK, Move.TAP) }
         w.does(Move.BACK)
         assertFalse(w.microphoneOpen)
         assertEquals(LensEffect.Save("nova", "off"), w.saves.last())

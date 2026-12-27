@@ -17,9 +17,12 @@ private val languages = linkedMapOf("en" to "English", "lt" to "Lithuanian", "no
 private const val ANY = "any"
 
 internal const val BRIGHTEST = 15
+internal const val HIGHEST_PLACE = 13
+private const val LOWEST_LIFT = -48f
+private const val LIFT_STEP = 16f
 
 internal enum class Option(val shown: String) {
-    NOVA("Nova"), FROM("From"), TO("Into"), SIZE("Text size"), BRIGHTNESS("Brightness")
+    NOVA("Nova"), FROM("From"), TO("Into"), SIZE("Text size"), HEIGHT("Height"), BRIGHTNESS("Brightness")
 }
 
 /** What the wearer can set on the glasses. */
@@ -30,8 +33,12 @@ internal class Options(saved: Map<String, String>) {
     private var from = saved["from"]?.takeIf { it in languages } ?: ANY
     private var to = saved["to"]?.takeIf { it in languages } ?: "en"
     var size = saved["captionSize"]?.toIntOrNull()?.let(CaptionSize::near) ?: CaptionSize.NORMAL
-    var brightness = saved["brightness"]?.toIntOrNull()?.coerceIn(1, BRIGHTEST) ?: 7
+    var brightness = saved["brightness"]?.toIntOrNull()?.coerceIn(1, BRIGHTEST) ?: 10
         private set
+    private var height = saved["height"]?.toIntOrNull()?.coerceIn(1, HIGHEST_PLACE) ?: 7
+
+    /** How far up the picture goes. Glasses sit differently on every face, and then a part of the picture is cut off. */
+    val lift get() = LOWEST_LIFT + LIFT_STEP * (height - 1)
 
     val toShown get() = languages.getValue(to)
 
@@ -44,6 +51,7 @@ internal class Options(saved: Map<String, String>) {
         Option.FROM -> languages[from] ?: "Any language"
         Option.TO -> toShown
         Option.SIZE -> size.shown
+        Option.HEIGHT -> "$height of $HIGHEST_PLACE"
         Option.BRIGHTNESS -> "$brightness of $BRIGHTEST"
     }
 
@@ -52,6 +60,7 @@ internal class Options(saved: Map<String, String>) {
         Option.FROM -> LensEffect.Save("from", from)
         Option.TO -> LensEffect.Save("to", to)
         Option.SIZE -> LensEffect.Save("captionSize", size.size.toInt().toString())
+        Option.HEIGHT -> LensEffect.Save("height", height.toString())
         Option.BRIGHTNESS -> LensEffect.Save("brightness", brightness.toString())
     }
 
@@ -62,6 +71,7 @@ internal class Options(saved: Map<String, String>) {
             Option.FROM -> from =neighbour(listOf(ANY) + languages.keys, from, step) ?: return false
             Option.TO -> to = neighbour(languages.keys.toList(), to, step) ?: return false
             Option.SIZE -> size = neighbour(CaptionSize.entries, size, step) ?: return false
+            Option.HEIGHT -> height = neighbour((1..HIGHEST_PLACE).toList(), height, step) ?: return false
             Option.BRIGHTNESS -> brightness = neighbour((1..BRIGHTEST).toList(), brightness, step) ?: return false
         }
         return true

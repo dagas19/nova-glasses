@@ -19,6 +19,9 @@ sealed interface BrainEvent {
     /** The next piece of the answer. Pieces are joined as they are. */
     data class Words(val text: String) : BrainEvent
 
+    /** What Nova does while the wearer waits. [text] is for the wearer and no part of the answer. */
+    data class Busy(val text: String) : BrainEvent
+
     data object Done : BrainEvent
 
     /** [text] is for the wearer. */
