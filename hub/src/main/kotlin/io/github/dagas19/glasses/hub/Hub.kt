@@ -14,6 +14,7 @@ import io.github.dagas19.glasses.core.wire.Person
 import io.github.dagas19.glasses.core.wire.Place
 import io.github.dagas19.glasses.core.wire.Pong
 import io.github.dagas19.glasses.core.wire.Quiet
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.core.wire.State
 import io.github.dagas19.glasses.core.wire.Sync
 import io.github.dagas19.glasses.core.wire.ToGlasses
@@ -39,6 +40,7 @@ class Hub(
 ) : LensLinks {
     private val lock = Any()
     private val seats = mutableMapOf<String, Seat>()
+    private var saving: Saving? = null
 
     override fun came(link: LensLink) = synchronized(lock) {
         val seat = seats.getOrPut(link.id) { Seat(link.id) }
@@ -47,6 +49,7 @@ class Hub(
         seat.visits++
         link.send(Sync(seat.people, seat.lines.values.toList(), cards.valid()))
         weather()?.let(link::send)
+        saving?.let(link::send)
         seat.call.cameBack()
     }
 
@@ -107,6 +110,12 @@ class Hub(
         val links = seats.values.mapNotNull { it.link }
         links.forEach { it.send(m) }
         links.size
+    }
+
+    /** Also for lenses that come later. Returns how many connected lenses it was given to. */
+    fun saveBy(how: Saving): Int = synchronized(lock) {
+        saving = how
+        sendToAll(how)
     }
 
     /** Null for a link that is gone or was replaced by a newer one. */

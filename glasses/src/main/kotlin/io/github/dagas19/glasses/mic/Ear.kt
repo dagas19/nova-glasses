@@ -32,6 +32,7 @@ class Ear(
     private class Session {
         @Volatile
         var wanted = true
+        var told = false
     }
 
     private var session: Session? = null
@@ -39,6 +40,10 @@ class Ear(
     /** False = "Nova" may be said after hours without a voice. */
     @Volatile
     var closeWhenQuiet = true
+
+    /** The name of the way to try first, null = the usual order. An open microphone changes over at once. */
+    @Volatile
+    var firstWay: String? = null
 
     fun open() {
         if (session?.wanted == true) return
@@ -53,7 +58,9 @@ class Ear(
 
     private fun run(session: Session) {
         val trouble = try {
-            listen(session)
+            var end: String?
+            do end = listen(session) while (end == OTHER_WAY)
+            end
         } catch (e: RuntimeException) {
             out.log(buildJsonObject { put("failed", e.javaClass.simpleName) })
             STOPPED
@@ -65,8 +72,8 @@ class Ear(
     /** The answer says why it ended, null = it was asked to. */
     private fun listen(session: Session): String? {
         val refused = mutableListOf<String>()
-        var told = false
-        for (way in micWays) {
+        val wish = firstWay
+        for (way in micWays.sortedBy { it.name != wish }) {
             if (!session.wanted) return null
             val recorder = try {
                 recorders.open(way)
@@ -75,17 +82,22 @@ class Ear(
                 continue
             }
             recorder.use {
-                if (session.wanted && !told) {
+                if (session.wanted && !session.told) {
                     out.microphone(open = true, trouble = null)
-                    told = true
+                    session.told = true
                 }
-                val first = waitForSound(it, way, session)
+                val first = try {
+                    waitForSound(it, way, session)
+                } catch (e: RuntimeException) {
+                    refused += "${way.name}: ${e.message}"
+                    continue
+                }
                 if (first != null) {
                     out.log(buildJsonObject {
                         put("way", way.name)
                         putJsonArray("refused") { refused.forEach(::add) }
                     })
-                    return read(it, way, first, session)
+                    return read(it, way, first, session, wish)
                 }
             }
             refused += "${way.name}: no sound"
@@ -108,7 +120,7 @@ class Ear(
     private fun hasSound(piece: ShortArray, way: MicWay) =
         piece.indices.any { piece[it] != 0.toShort() && it % way.channels in way.raw }
 
-    private fun read(recorder: Recorder, way: MicWay, first: Long, session: Session): String? {
+    private fun read(recorder: Recorder, way: MicWay, first: Long, session: Session, wish: String?): String? {
         val path = SoundPath(way, first, out)
         val levels = Levels(way.channels, first)
         var sending = false
@@ -125,6 +137,7 @@ class Ear(
         // The quiet before a translation began does not count.
         var quietBefore = 0L
         while (session.wanted) {
+            if (firstWay != wish) return OTHER_WAY
             val atMs = recorder.next()
             if (atMs != null) {
                 take(atMs)
@@ -141,6 +154,7 @@ class Ear(
         const val NO_SOUND = "No sound comes from the microphone."
         const val STOPPED = "The microphone stopped."
         const val QUIET = "Nobody spoke for 2 minutes, so the microphone is off."
+        private const val OTHER_WAY = "other way"
         private const val TRY_MS = 1000
         private const val DEAD_MS = 2000
         private const val CLOSE_AFTER_MS = 120_000

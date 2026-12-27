@@ -1,5 +1,6 @@
 package io.github.dagas19.glasses.hub.cards
 
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.hub.browser.browser
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
@@ -44,6 +45,13 @@ class SendingTest {
         key = SendKey.from(keyFile)
     }
 
+    private val savings = mutableListOf<Saving>()
+
+    private fun saveBy(how: Saving): Int {
+        savings += how
+        return 1
+    }
+
     private fun header() = Files.readString(keyFile).trim().removePrefix("Authorization: ")
 
     private fun sent() = cards.valid().map { it.text }
@@ -56,7 +64,7 @@ class SendingTest {
         }
 
     private fun withSending(test: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
-        application { routing { sending(cards, key) } }
+        application { routing { sending(cards, key, ::saveBy) } }
         test()
     }
 
@@ -115,6 +123,23 @@ class SendingTest {
     }
 
     @Test
+    fun `the command changes how the glasses save power, and what is missing is as usual`() = onRealPort { port ->
+        assertEquals(0, nova(port, "power", "awake=true", "together=5", "mic=mic1").first)
+        assertEquals(0, nova(port, "power").first)
+        assertEquals(listOf(Saving(true, 5, "mic1"), Saving()), savings)
+        for (wrong in listOf("awake=yes", "together=0", "together=26", "mic=", "mic=mci1", "loud=true")) {
+            assertEquals(wrong, 1, nova(port, "power", wrong).first)
+        }
+        assertEquals(2, savings.size)
+    }
+
+    @Test
+    fun `S5 without the key the way to save power stays`() = withSending {
+        assertEquals(HttpStatusCode.Unauthorized, browser().post("/power") { setBody("awake=true") }.status)
+        assertTrue(savings.isEmpty())
+    }
+
+    @Test
     fun `the command says plainly what went wrong`() {
         val unused = ServerSocket(0).use { it.localPort }
         assertEquals(1 to "The hub is not running on this computer.", nova(unused, "send", "Hi"))
@@ -152,7 +177,7 @@ class SendingTest {
 
     private fun onRealPort(test: (Int) -> Unit) {
         val server: EmbeddedServer<*, *> = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
-            routing { sending(cards, key) }
+            routing { sending(cards, key, ::saveBy) }
         }.start()
         try {
             test(runBlocking { server.engine.resolvedConnectors().single().port })

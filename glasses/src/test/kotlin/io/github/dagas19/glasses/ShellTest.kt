@@ -14,6 +14,7 @@ import io.github.dagas19.glasses.core.wire.Got
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Log
 import io.github.dagas19.glasses.core.wire.Place
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.core.wire.State
 import io.github.dagas19.glasses.power.Counters
 import io.github.dagas19.glasses.power.Power
@@ -42,12 +43,13 @@ class ShellTest {
             }
         }
     }
+    private val currents = ArrayDeque<Int>()
     private lateinit var line: FakeLine
     private val shell: Shell = shell(paired = true)
 
     private fun shell(paired: Boolean): Shell {
         lateinit var made: Shell
-        val log = PowerLog(power, clock, { Counters(100_000, 0, 0) }) { made.log("power", it) }
+        val log = PowerLog(power, later, clock, { Counters(100_000, currents.removeFirstOrNull(), 0, 0) }) { made.log("power", it) }
         made = Shell(lens, body, speaker, power, log, later, clock) { out ->
             line = FakeLine(out)
             if (paired) line else null
@@ -72,6 +74,8 @@ class ShellTest {
     }
 
     private fun battery(temp: Float) = shell.on(LensEvent.Battery(80, temp, false, clock.now))
+
+    private fun saveBy(how: Saving) = line.receive(HubEvent.Message(how))
 
     private fun links() = lens.events.filterIsInstance<LensEvent.FromHub>()
         .mapNotNull { (it.event as? HubEvent.LinkChanged)?.link }
@@ -202,8 +206,33 @@ class ShellTest {
     }
 
     @Test
-    fun `B2 the lock is held only while sound goes to the hub`() {
+    fun `B2 the radio may rest, also while sound goes to the hub`() {
+        startListening()
+        shell.sending(true)
+        assertEquals(0, locksHeld)
+
+        saveBy(Saving(awake = true))
+        assertEquals("at once, not at the next word", 1, locksHeld)
+        saveBy(Saving())
+        assertEquals(0, locksHeld)
+    }
+
+    @Test
+    fun `B2 without the hub the radio may rest again`() {
+        line.receive(HubEvent.LinkChanged(Link.CONNECTED))
+        startListening()
+        saveBy(Saving(awake = true))
+        shell.sending(true)
+        assertEquals(1, locksHeld)
+        line.receive(HubEvent.LinkChanged(Link.SEARCHING))
+        assertEquals(0, locksHeld)
+        assertEquals("${Saving()}", body.calls.last())
+    }
+
+    @Test
+    fun `B2 when the radio must stay awake, the lock is held only while sound goes to the hub`() {
         shell.start(emptyMap())
+        saveBy(Saving(awake = true))
         startListening()
         assertEquals("nobody has spoken yet", 0, locksHeld)
         assertTrue(body.headOn)
@@ -347,6 +376,7 @@ class ShellTest {
 
     @Test
     fun `each state leaves one row with what it cost`() {
+        saveBy(Saving(awake = true))
         display(true)
         battery(30f)
         later.pass(5_000)
@@ -362,5 +392,28 @@ class ShellTest {
         assertEquals("60000", listening["mic_ms"].toString())
         assertEquals("60000", listening["wifi_lock_ms"].toString())
         assertEquals("100000", listening["uah_to"].toString())
+    }
+
+    @Test
+    fun `each way to save power gets its own row with the mean of its readings`() {
+        battery(30f)
+        startListening()
+        currents.clear()
+        currents += listOf(-100_000, -140_000)
+        later.pass(10_000)
+        val how = Saving(together = 5, mic = "mic1")
+        saveBy(how)
+        assertTrue("$how" in body.calls)
+        assertTrue("not for the lens", lens.events.none { (it as? LensEvent.FromHub)?.event is HubEvent.Message })
+        later.pass(4_000)
+        saveBy(Saving())
+
+        val (first, second) = logs("power").takeLast(2)
+        assertEquals("-120.0", first["ma"].toString())
+        assertEquals("2", first["readings"].toString())
+        assertEquals("1", first["together"].toString())
+        assertEquals("5", second["together"].toString())
+        assertEquals("\"mic1\"", second["way"].toString())
+        assertEquals("no reading yet", null, second["ma"])
     }
 }

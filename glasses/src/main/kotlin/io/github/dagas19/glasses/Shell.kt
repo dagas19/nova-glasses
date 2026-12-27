@@ -12,6 +12,7 @@ import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Got
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Log
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.core.wire.State
 import io.github.dagas19.glasses.core.wire.ToHub
 import io.github.dagas19.glasses.power.Heat
@@ -42,6 +43,8 @@ interface Body {
 
     fun headSensor(on: Boolean)
 
+    fun saving(how: Saving)
+
     fun save(name: String, value: String)
 
     fun wifiOn()
@@ -64,6 +67,8 @@ class Shell(
 
     private var displayOn = false
     private var listening = false
+    private var soundGoes = false
+    private var saving = Saving()
     private var battery: LensEvent.Battery? = null
     private var severe = false
     private var heat = Heat.FINE
@@ -133,7 +138,19 @@ class Shell(
 
     /** The microphone's sound goes to the hub from now on, or it stopped because nobody speaks. */
     fun sending(on: Boolean) {
-        if (on && listening) power.take(Hold.SOUND) else power.drop(Hold.SOUND)
+        soundGoes = on && listening
+        holdRadio()
+    }
+
+    private fun holdRadio() {
+        if (soundGoes && saving.awake) power.take(Hold.SOUND) else power.drop(Hold.SOUND)
+    }
+
+    private fun saveBy(how: Saving) {
+        saving = how
+        body.saving(how)
+        holdRadio()
+        tellState()
     }
 
     /** All of this answer was heard. */
@@ -142,10 +159,14 @@ class Shell(
     }
 
     private fun fromHub(e: HubEvent) {
+        val message = (e as? HubEvent.Message)?.message
+        if (message is Saving) return saveBy(message)
         when (e) {
             is HubEvent.LinkChanged -> {
                 // The rest will not come: what is there is played to its end, and then the microphone is heard again.
                 if (lineLink == Link.CONNECTED && e.link != Link.CONNECTED) speaking?.let { speaker.play(it, ShortArray(0)) }
+                // A hub that wants another way says so again when it is back.
+                if (e.link != Link.CONNECTED && saving != Saving()) saveBy(Saving())
                 lineLink = e.link
                 tellLink()
             }
@@ -252,7 +273,7 @@ class Shell(
 
     private fun microphoneChanged(open: Boolean) {
         listening = open
-        if (!open) power.drop(Hold.SOUND)
+        if (!open) sending(false)
         body.headSensor(open)
     }
 
@@ -275,7 +296,7 @@ class Shell(
     /** Small steps of the temperature are not worth waking the radio. */
     private fun tellState() {
         val b = battery ?: return
-        powerLog.now(displayOn, listening, b)
+        powerLog.now(displayOn, listening, b, saving)
         val state = State(displayOn, b.percent, b.temp, b.charging)
         if (sentState?.copy(temp = 0f) == state.copy(temp = 0f) && sentState?.temp?.toInt() == b.temp.toInt()) return
         sentState = state

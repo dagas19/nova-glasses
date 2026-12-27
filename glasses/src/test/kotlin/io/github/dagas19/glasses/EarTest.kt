@@ -61,6 +61,28 @@ class EarTest {
     }
 
     @Test
+    fun `a way that opens but cannot be read is passed over`() {
+        val recorders = listen(400) { way, _ -> if (way.name == "mic8") error("read error -6") else room(way) }
+        ear.open()
+        assertEquals(listOf("mic8", "mic4"), recorders.tried)
+        assertEquals(1, recorders.openMost)
+        assertEquals(listOf(true to null, false to null), out.states)
+    }
+
+    @Test
+    fun `another way can be asked for while the microphone is open, and one that fails is passed over`() {
+        val recorders = listen(6_000) { way, atMs ->
+            if (atMs >= 6_000) ear.firstWay = "mic1"
+            if (atMs >= 8_000) ear.firstWay = "mic4"
+            if (way.name == "mic4") flat(way) { 0 } else room(way)
+        }
+        ear.open()
+        assertEquals(listOf("mic8", "mic1", "mic4", "mic8"), recorders.tried)
+        assertEquals(1, recorders.openMost)
+        assertEquals("the lens does not notice", listOf(true to null, false to null), out.states)
+    }
+
+    @Test
     fun `sound in the cleaned channels only does not count`() {
         val recorders = listen(3_000) { way, _ -> flat(way) { if (it < 2) 500 else 0 } }
         ear.open()
@@ -107,7 +129,7 @@ class EarTest {
         assertEquals(0, recorders.openNow)
         assertEquals(1, recorders.openMost)
 
-        val broken = listen(60_000) { _, _ -> error("read error -6") }
+        val broken = listen(60_000) { way, atMs -> if (atMs < 6_000) room(way) else error("read error -6") }
         ear.open()
         assertEquals(0, broken.openNow)
         assertEquals(false to Ear.STOPPED, out.states.last())

@@ -15,6 +15,7 @@ import io.github.dagas19.glasses.core.wire.Person
 import io.github.dagas19.glasses.core.wire.Ping
 import io.github.dagas19.glasses.core.wire.Place
 import io.github.dagas19.glasses.core.wire.Quiet
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.core.wire.Sync
 import io.github.dagas19.glasses.core.wire.Weather
 import io.github.dagas19.glasses.core.wire.Who
@@ -56,6 +57,16 @@ class HubTest {
     private val people = Who(listOf(Person(1, "A", 1, true)))
 
     private fun line(id: Int, dst: String = "Hello", open: Boolean = true) = Line(id, 1, "", dst, 100, open)
+
+    @Test
+    fun `the way to save power also holds for glasses that come later`() {
+        val first = FakeLink("g1").also(hub::came)
+        assertEquals(listOf(empty), first.sent)
+        val how = Saving(together = 5)
+        assertEquals(1, hub.saveBy(how))
+        assertEquals(listOf(empty, how), first.sent)
+        assertEquals(listOf(empty, how), FakeLink("g2").also(hub::came).sent)
+    }
 
     @Test
     fun `each part gets what is meant for it`() {

@@ -109,6 +109,15 @@ data class Nova(val id: Int, val ask: String, val say: String, val done: Boolean
 @SerialName("do")
 data class Do(val what: String) : ToGlasses
 
+/**
+ * How the glasses save power while they listen. The hub can change it, so each way can be measured in real use.
+ * [awake] = the radio never rests while sound goes out. [together] = pieces of 40 ms that go out at once.
+ * [mic] = the way to open the microphone that is tried first, null = the usual one.
+ */
+@Serializable
+@SerialName("saving")
+data class Saving(val awake: Boolean = false, val together: Int = 1, val mic: String? = null) : ToGlasses
+
 @Serializable
 @SerialName("ping")
 data class Ping(val ping: Int) : ToGlasses

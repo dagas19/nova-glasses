@@ -3,6 +3,7 @@ package io.github.dagas19.glasses
 import io.github.dagas19.glasses.core.fake.FixedClock
 import io.github.dagas19.glasses.core.lens.Scene
 import io.github.dagas19.glasses.core.wire.Quiet
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.mic.EarOut
 import io.github.dagas19.glasses.mic.MicWay
 import io.github.dagas19.glasses.mic.PIECE_MS
@@ -70,6 +71,10 @@ class FakeBody : Body {
 
     override fun headSensor(on: Boolean) {
         headOn = on
+    }
+
+    override fun saving(how: Saving) {
+        calls += "$how"
     }
 
     override fun save(name: String, value: String) {

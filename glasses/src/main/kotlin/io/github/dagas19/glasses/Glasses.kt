@@ -20,9 +20,11 @@ import io.github.dagas19.glasses.core.link.HubLine
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Hello
 import io.github.dagas19.glasses.core.wire.Quiet
+import io.github.dagas19.glasses.core.wire.Saving
 import io.github.dagas19.glasses.mic.Ear
 import io.github.dagas19.glasses.mic.EarOut
 import io.github.dagas19.glasses.mic.PhoneRecorder
+import io.github.dagas19.glasses.mic.Together
 import io.github.dagas19.glasses.net.line.PairedHub
 import io.github.dagas19.glasses.net.line.PinnedHubLine
 import io.github.dagas19.glasses.power.BatteryWatch
@@ -75,9 +77,11 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     )
     private val head = HeadSensor(context, main) { yaw, atMs -> places.execute { finder?.head(yaw, atMs) } }
 
+    private val together = Together { pcm, atMs -> line?.sound(pcm, atMs) }
+
     private val earOut = object : EarOut {
         override fun sound(pcm: ShortArray, atMs: Long) {
-            if (!shell.ownVoice.covers(atMs)) line?.sound(pcm, atMs)
+            if (shell.ownVoice.covers(atMs)) together.flush() else together.add(pcm, atMs)
         }
 
         override fun raw(raw: Array<ShortArray>, atMs: Long) {
@@ -90,14 +94,17 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
         }
 
         override fun quiet(q: Quiet) {
+            together.flush()
             if (!shell.ownVoice.covers(clock())) main.post { shell.send(q) }
         }
 
         override fun sending(on: Boolean) {
+            if (!on) together.flush()
             main.post { shell.sending(on) }
         }
 
         override fun microphone(open: Boolean, trouble: String?) {
+            together.flush()
             main.post { shell.on(LensEvent.Microphone(open, trouble, clock())) }
         }
 
@@ -128,7 +135,7 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     private var refused = false
 
     private val shell: Shell = Shell(
-        NovaLens(letters), this, speaker, power, PowerLog(power, clock, battery::counters) { shell.log("power", it) },
+        NovaLens(letters), this, speaker, power, PowerLog(power, main.later(), clock, battery::counters) { shell.log("power", it) },
         main.later(), clock,
     ) { out ->
         builtInPairing()?.let { pairing ->
@@ -149,6 +156,7 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
             put("app", BuildConfig.VERSION_NAME)
             put("model", Build.MODEL)
             put("system", Build.DISPLAY)
+            put("current_ua", battery.counters().currentUa)
             put("display_timeout_ms", Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, -1))
         })
     }
@@ -237,6 +245,11 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     }
 
     override fun headSensor(on: Boolean) = head.set(on && finder != null)
+
+    override fun saving(how: Saving) {
+        together.pieces = how.together
+        ear.firstWay = how.mic
+    }
 
     override fun save(name: String, value: String) = kept.edit().putString(name, value).apply()
 

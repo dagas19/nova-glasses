@@ -1,21 +1,23 @@
 package io.github.dagas19.glasses.power
 
 import io.github.dagas19.glasses.core.lens.LensEvent
+import io.github.dagas19.glasses.core.wire.Saving
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** Counters of the system. [chargeUah] = charge left, null when the glasses do not tell. */
-data class Counters(val chargeUah: Int?, val sentBytes: Long, val receivedBytes: Long)
+/** Counters of the system. [chargeUah] = charge left, [currentUa] = what flows now, minus = out. Null = not told. */
+data class Counters(val chargeUah: Int?, val currentUa: Int?, val sentBytes: Long, val receivedBytes: Long)
 
 /** One row for each state the glasses were in: what it cost. Numbers only. */
 class PowerLog(
     private val power: Power,
+    private val later: Later,
     private val clock: () -> Long,
     private val counters: () -> Counters,
     private val out: (JsonObject) -> Unit,
 ) {
-    private data class Kind(val display: Boolean, val listening: Boolean, val charging: Boolean)
+    private data class Kind(val display: Boolean, val listening: Boolean, val charging: Boolean, val saving: Saving)
 
     private class Begin(
         val kind: Kind,
@@ -27,9 +29,11 @@ class PowerLog(
     )
 
     private var begin: Begin? = null
+    private val currents = mutableListOf<Int>()
+    private var stopReading: () -> Unit = {}
 
-    fun now(display: Boolean, listening: Boolean, battery: LensEvent.Battery) {
-        val kind = Kind(display, listening, battery.charging)
+    fun now(display: Boolean, listening: Boolean, battery: LensEvent.Battery, saving: Saving) {
+        val kind = Kind(display, listening, battery.charging, saving)
         val old = begin
         if (old?.kind == kind) return
         val new = Begin(
@@ -37,6 +41,17 @@ class PowerLog(
         )
         begin = new
         if (old != null) out(row(old, new))
+        currents.clear()
+        stopReading()
+        if (listening) readLater()
+    }
+
+    /** The current jumps, so only many readings together say something. Never at rest: it would wake the glasses. */
+    private fun readLater() {
+        stopReading = later.after(READ_EVERY_MS) {
+            counters().currentUa?.let(currents::add)
+            readLater()
+        }
     }
 
     private fun row(from: Begin, to: Begin) = buildJsonObject {
@@ -45,6 +60,13 @@ class PowerLog(
         put("charging", from.kind.charging)
         put("mic_ms", if (from.kind.listening) ms else 0)
         put("display_ms", if (from.kind.display) ms else 0)
+        put("awake", from.kind.saving.awake)
+        put("together", from.kind.saving.together)
+        put("way", from.kind.saving.mic)
+        if (currents.isNotEmpty()) {
+            put("ma", currents.average() / 1_000)
+            put("readings", currents.size)
+        }
         put("wifi_lock_ms", to.wifiMs - from.wifiMs)
         put("wake_lock_ms", to.wakeMs - from.wakeMs)
         put("uah_from", from.counters.chargeUah)
@@ -55,5 +77,9 @@ class PowerLog(
         put("temp_to", to.battery.temp)
         put("sent", to.counters.sentBytes - from.counters.sentBytes)
         put("received", to.counters.receivedBytes - from.counters.receivedBytes)
+    }
+
+    private companion object {
+        const val READ_EVERY_MS = 5_000L
     }
 }

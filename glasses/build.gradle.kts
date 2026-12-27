@@ -24,8 +24,8 @@ android {
         applicationId = appId
         minSdk = libs.versions.android.min.get().toInt()
         targetSdk = libs.versions.android.target.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // Android opens a font only as an asset, so it comes from core that way and not a second time as a resource.

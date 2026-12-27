@@ -32,8 +32,10 @@ class BatteryWatch(
 
     fun counters(): Counters {
         val charge = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val current = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         return Counters(
             chargeUah = charge.takeIf { it > 0 },
+            currentUa = current.takeIf { it != 0 && it != Int.MIN_VALUE },
             sentBytes = TrafficStats.getUidTxBytes(Process.myUid()),
             receivedBytes = TrafficStats.getUidRxBytes(Process.myUid()),
         )

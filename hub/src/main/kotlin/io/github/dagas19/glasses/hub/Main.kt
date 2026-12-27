@@ -72,7 +72,7 @@ fun main(args: Array<String>) {
         install(WebSockets)
         routing {
             browserLens(hub, browser) { widths -> NovaLens(widths) }
-            sending(cards, sendKey)
+            sending(cards, sendKey, hub::saveBy)
         }
     }.start()
     if (WITH_GLASSES in args) {

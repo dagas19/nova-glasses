@@ -31,10 +31,15 @@ case "$1" in
         [ -n "$*" ] || fail 'Write the text too: nova send "Dinner is ready"'
         printf '%s' "$*" | ask -H "Content-Type: text/plain; charset=utf-8" --data-binary @- "$hub/send"
         ;;
+    power)
+        shift
+        # For measuring: how the glasses save power while they listen. Nothing = as usual.
+        printf '%s' "$*" | ask -H "Content-Type: text/plain; charset=utf-8" --data-binary @- "$hub/power"
+        ;;
     status)
         ask "$hub/status"
         ;;
     *)
-        fail 'Use: nova send "your text"   or   nova status'
+        fail 'Use: nova send "your text"   or   nova status   or   nova power awake=true together=5 mic=mic1'
         ;;
 esac
