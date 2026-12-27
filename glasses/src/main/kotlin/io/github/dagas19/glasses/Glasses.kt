@@ -31,6 +31,7 @@ import io.github.dagas19.glasses.power.PhoneLocks
 import io.github.dagas19.glasses.power.Power
 import io.github.dagas19.glasses.power.PowerLog
 import io.github.dagas19.glasses.power.later
+import io.github.dagas19.glasses.speaker.PhoneSpeaker
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -43,8 +44,8 @@ import java.util.concurrent.TimeUnit
 interface LensWindow {
     fun draw(scene: Scene)
 
-    /** [brightness] from 0 to 1, below 0 = as the system has it. */
-    fun light(on: Boolean, brightness: Float)
+    /** [level] from 0 to 1, below 0 = as the system has it. */
+    fun brightness(level: Float)
 
     fun askForMicrophone()
 }
@@ -59,6 +60,8 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     private val power = Power(main.later(), clock, PhoneLocks(context)::lockFor)
     private val battery = BatteryWatch(context, battery = { shell.on(it) }, severe = { shell.severe(it) })
     private val wifi = WifiSwitch(context, main) { shell.network(it) }
+    private val worn = WornWatch(context, worn = { shell.on(LensEvent.Worn(it, clock())) }, log = { shell.log("worn", it) })
+    private val speaker = PhoneSpeaker { number -> main.post { shell.played(number) } }
 
     /**
      * Where the four microphones sit is not measured yet, and no arrow is better than a wrong one.
@@ -74,7 +77,7 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
 
     private val earOut = object : EarOut {
         override fun sound(pcm: ShortArray, atMs: Long) {
-            line?.sound(pcm, atMs)
+            if (!shell.ownVoice.covers(atMs)) line?.sound(pcm, atMs)
         }
 
         override fun raw(raw: Array<ShortArray>, atMs: Long) {
@@ -87,7 +90,11 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
         }
 
         override fun quiet(q: Quiet) {
-            main.post { shell.send(q) }
+            if (!shell.ownVoice.covers(clock())) main.post { shell.send(q) }
+        }
+
+        override fun sending(on: Boolean) {
+            main.post { shell.sending(on) }
         }
 
         override fun microphone(open: Boolean, trouble: String?) {
@@ -115,11 +122,13 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     private var line: HubLine? = null
     private var window: LensWindow? = null
     private var brightness = -1f
-    private var lit = false
     private var asking = false
 
+    /** The lens asks for the microphone by itself. The system's question comes back only after a tap. */
+    private var refused = false
+
     private val shell: Shell = Shell(
-        NovaLens(letters), this, power, PowerLog(power, clock, battery::counters) { shell.log("power", it) },
+        NovaLens(letters), this, speaker, power, PowerLog(power, clock, battery::counters) { shell.log("power", it) },
         main.later(), clock,
     ) { out ->
         builtInPairing()?.let { pairing ->
@@ -135,6 +144,7 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
     init {
         shell.start(kept.all.mapValues { it.value.toString() })
         battery.start()
+        worn.start()
         shell.log("start", buildJsonObject {
             put("app", BuildConfig.VERSION_NAME)
             put("model", Build.MODEL)
@@ -166,8 +176,7 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
 
     fun shown(on: LensWindow) {
         window = on
-        lit = true
-        on.light(true, brightness)
+        on.brightness(brightness)
         on.draw(shell.shown)
         shell.on(LensEvent.Display(true, clock()))
     }
@@ -179,14 +188,19 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
         shell.on(LensEvent.Display(false, clock()))
     }
 
-    fun moved(move: Move) = shell.on(LensEvent.Moved(move, clock()))
+    fun moved(move: Move) {
+        if (move == Move.TAP) refused = false
+        shell.on(LensEvent.Moved(move, clock()))
+    }
 
     fun time(text: String) = shell.on(LensEvent.TimeOfDay(text, clock()))
 
     fun microphoneAnswer(allowed: Boolean) {
         val wanted = asking
         asking = false
+        refused = !allowed
         if (allowed && wanted) ear.open()
+        if (allowed && !wanted) shell.on(LensEvent.Microphone(open = false, null, clock()))
         if (!allowed) shell.on(LensEvent.Microphone(open = false, NOT_ALLOWED, clock()))
     }
 
@@ -196,20 +210,15 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
         window?.draw(scene)
     }
 
-    /**
-     * A plain app cannot switch the display off. It goes black and lets the system's own time run out.
-     * Lighting it up brings the activity back, and that sends the event.
-     */
-    override fun display(on: Boolean) {
-        lit = on
-        window?.light(on, brightness)
-        if (on && !context.getSystemService(PowerManager::class.java).isInteractive) power.take(Hold.LIGHT_UP)
-        if (window != null) shell.on(LensEvent.Display(on, clock()))
+    /** It brings the activity back, and that sends the event. */
+    override fun lightUp() {
+        if (!context.getSystemService(PowerManager::class.java).isInteractive) power.take(Hold.LIGHT_UP)
+        if (window != null) shell.on(LensEvent.Display(true, clock()))
     }
 
     override fun brightness(level: Float) {
         brightness = level
-        window?.light(lit, level)
+        window?.brightness(level)
     }
 
     override fun microphone(open: Boolean) {
@@ -218,8 +227,13 @@ class Glasses(private val context: Context, private val crash: CrashNote) : Body
         when {
             !open -> ear.close()
             allowed -> ear.open()
+            refused -> microphoneAnswer(false)
             else -> window?.askForMicrophone() ?: microphoneAnswer(false)
         }
+    }
+
+    override fun closeWhenQuiet(on: Boolean) {
+        ear.closeWhenQuiet = on
     }
 
     override fun headSensor(on: Boolean) = head.set(on && finder != null)

@@ -13,7 +13,7 @@ class ClaudeBrainTest {
     private val worker = TestWorker()
     private val programs = FakePrograms(worker)
     private val events = mutableListOf<BrainEvent>()
-    private val brain = ClaudeBrain(worker, { ZonedDateTime.parse("2026-12-27T01:45+08:00[Asia/Manila]") }, programs)
+    private val brain = ClaudeBrain(worker, { ZonedDateTime.parse("2026-12-27T01:45+09:00[Asia/Tokyo]") }, programs)
 
     private val program get() = programs.started.last()
 
@@ -23,22 +23,25 @@ class ClaudeBrainTest {
     }
 
     private fun request(text: String) = ClaudeLine.request(
-        "It is Sunday 27 December 2026, 01:45 here (Asia/Manila), Saturday 17:45 UTC.\n$text",
+        "It is Sunday 27 December 2026, 01:45 here (Asia/Tokyo), Saturday 16:45 UTC.\n$text",
     )
 
     @Test
-    fun `the program runs before the first request and stays for the next one`() {
+    fun `the program starts when a request may come and stays for the next one`() {
+        worker.settle()
+        assertEquals(0, programs.started.size)
+        repeat(2) { brain.getReady() }
         worker.settle()
         assertEquals(1, programs.started.size)
 
-        ask("What time is it in \"Vilnius\"?")
+        ask("What time is it in \"Tokyo\"?")
         program.words("It is 7:45 ")
         program.words("in the evening.")
         program.end()
         assertEquals(listOf(Words("It is 7:45 "), Words("in the evening."), Done), events)
 
         ask("And in Oslo?")
-        assertEquals(listOf(request("What time is it in \"Vilnius\"?"), request("And in Oslo?")), program.written)
+        assertEquals(listOf(request("What time is it in \"Tokyo\"?"), request("And in Oslo?")), program.written)
         assertTrue(program.written.none { '\n' in it })
         assertEquals(1, programs.started.size)
     }
@@ -87,17 +90,17 @@ class ClaudeBrainTest {
     }
 
     @Test
-    fun `without a word for 10 seconds the request ends and a new program starts`() {
+    fun `without a word for 10 seconds the request ends, and the next one gets a new program`() {
         ask()
         worker.forward(9_999)
         assertEquals(emptyList<BrainEvent>(), events)
         worker.forward(1)
         assertEquals(listOf(Failed(ClaudeBrain.SLOW)), events)
         assertTrue(programs.started[0].closed)
-        assertEquals(2, programs.started.size)
 
-        programs.started[0].words("Too late")
         ask()
+        assertEquals(2, programs.started.size)
+        programs.started[0].words("Too late")
         program.words("Noon.")
         assertEquals(listOf(Failed(ClaudeBrain.SLOW), Words("Noon.")), events)
     }
@@ -129,32 +132,17 @@ class ClaudeBrainTest {
     }
 
     @Test
-    fun `a program that dies is started again, later and later`() {
+    fun `after the program died the next request gets a new one`() {
         ask()
         program.die()
         assertEquals(listOf(Failed(ClaudeBrain.GONE)), events)
         assertEquals(1, programs.started.size)
-        worker.forward(1_000)
-        assertEquals(2, programs.started.size)
 
-        program.die()
-        worker.forward(1_999)
-        assertEquals(2, programs.started.size)
-        worker.forward(1)
-        assertEquals(3, programs.started.size)
-    }
-
-    @Test
-    fun `a request does not wait for the pause after the program died`() {
-        worker.settle()
-        program.die()
         ask()
         assertEquals(2, programs.started.size)
         program.words("Noon.")
         program.end()
-        worker.forward(ClaudeBrain.LONGEST_PAUSE_MS)
-        assertEquals(listOf(Words("Noon."), Done), events)
-        assertEquals(2, programs.started.size)
+        assertEquals(listOf(Failed(ClaudeBrain.GONE), Words("Noon."), Done), events)
     }
 
     @Test
@@ -172,12 +160,48 @@ class ClaudeBrainTest {
     }
 
     @Test
+    fun `2 minutes after the last request the talk is forgotten`() {
+        ask()
+        program.end()
+        worker.forward(ClaudeBrain.FORGET_MS - 1)
+        ask()
+        program.end()
+        worker.forward(ClaudeBrain.FORGET_MS - 1)
+        assertEquals(1, programs.started.size)
+        worker.forward(1)
+        assertTrue(programs.started[0].closed)
+        assertEquals(1, programs.started.size)
+
+        ask()
+        programs.started[0].die()
+        assertEquals(listOf(request("What time is it?")), program.written)
+        assertEquals(2, programs.started.size)
+    }
+
+    @Test
+    fun `a program that got no request ends after 2 minutes too`() {
+        brain.getReady()
+        worker.forward(ClaudeBrain.FORGET_MS)
+        assertTrue(program.closed)
+        assertEquals(1, programs.started.size)
+    }
+
+    @Test
+    fun `all programs run in one empty folder, and in a new one when the system threw it away`() {
+        val folder = EmptyFolder.get()
+        assertEquals(folder, EmptyFolder.get())
+        assertEquals(0, folder.list()?.size)
+        assertTrue(folder.delete())
+        assertTrue(EmptyFolder.get().isDirectory)
+    }
+
+    @Test
     fun `without Claude Code on the computer the wearer is told, and it is looked for again`() {
         programs.installed = false
         ask()
         assertEquals(listOf(Failed(ClaudeBrain.MISSING)), events)
         programs.installed = true
-        worker.forward(ClaudeBrain.LONGEST_PAUSE_MS)
+        ask()
         assertEquals(1, programs.started.size)
     }
 
@@ -188,8 +212,8 @@ class ClaudeBrainTest {
         worker.settle()
         assertTrue(program.closed)
         program.die()
+        brain.getReady()
         ask()
-        worker.forward(ClaudeBrain.LONGEST_PAUSE_MS)
         assertEquals(1, programs.started.size)
         assertEquals(emptyList<BrainEvent>(), events)
     }

@@ -4,8 +4,10 @@ import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.wire.Answer
 import io.github.dagas19.glasses.core.wire.Card
 import io.github.dagas19.glasses.core.wire.Got
+import io.github.dagas19.glasses.core.wire.Hears
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Put
+import io.github.dagas19.glasses.core.wire.Trouble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,8 +17,8 @@ import org.junit.Test
 /** The rules of the plan, by their numbers. B5 and one half of S8 are in ScreensTest. */
 class RulesTest {
     @Test
-    fun `B1 the microphone is open only while captions run`() {
-        val w = Wearer()
+    fun `B1 without Nova the microphone is open only while captions run`() {
+        val w = Wearer(withoutNova)
         assertFalse(w.microphoneOpen)
         w.starts()
         assertTrue(w.microphoneOpen)
@@ -27,7 +29,7 @@ class RulesTest {
         w.does(Move.DOUBLE_TAP)
         assertFalse(w.microphoneOpen)
         w.does(Move.TAP)
-        w.tell(LensEvent.Display(false, w.now))
+        w.display(false)
         assertFalse(w.microphoneOpen)
         assertEquals(Listen(false), w.sent.last())
         w.does(Move.TAP)
@@ -55,44 +57,112 @@ class RulesTest {
     }
 
     @Test
-    fun `B3 Home goes off after 10 seconds, really off and without a timer`() {
+    fun `B3 Home rests after 10 seconds, still to be read, and a move brings the light back`() {
         val w = Wearer().apply { after(9_999) }
-        assertTrue(w.displayOn)
+        val scene = w.scene
+        assertFalse(w.dim)
         w.after(1)
-        assertFalse(w.displayOn)
-        assertEquals(Scene(), w.scene)
+        assertTrue(w.dim)
+        assertEquals(scene, w.scene)
+        w.does(Move.FORWARD)
+        assertEquals(7 / 15f, w.brightness.last())
+        assertTrue("the move counts", w.scene.has("Tap to start"))
+    }
+
+    @Test
+    fun `B3 at rest nothing is drawn and the only timer is for old weather`() {
+        val w = Wearer().apply { after(10_000) }
+        val pictures = w.scenes.size
+        assertEquals(100_000L + 2 * 3_600_000, w.tickAt)
+        w.after(2 * 3_600_000 - 10_001)
+        assertEquals(pictures, w.scenes.size)
+        assertTrue(w.scene.has("24°"))
+        w.after(1)
+        assertFalse(w.scene.has("24°"))
         assertNull(w.tickAt)
     }
 
     @Test
-    fun `B3 a text goes off after 20 seconds, on Home and when it is open`() {
-        val w = Wearer().apply { does(Move.DOUBLE_TAP); after(5_000); card("Hi") }
-        assertTrue(w.displayOn)
+    fun `B3 a text brings the light back for 20 seconds, on Home and when it is open`() {
+        val w = Wearer().apply { does(Move.DOUBLE_TAP) }
+        assertTrue(w.dim)
+        w.after(5_000)
+        w.card("Hi")
         w.after(19_999)
-        assertTrue(w.displayOn)
+        assertFalse(w.dim)
         w.after(1)
-        assertFalse(w.displayOn)
+        assertTrue(w.dim)
 
         val open = Wearer().apply { card("Hi"); does(Move.TAP); after(19_999) }
-        assertTrue(open.displayOn)
+        assertFalse(open.dim)
         open.after(1)
-        assertFalse(open.displayOn)
+        assertTrue(open.dim)
+        assertTrue("it stays open", open.scene.has("Double tap to close"))
+        assertFalse(open.atHome)
     }
 
     @Test
-    fun `B3 captions never go off by themselves`() {
+    fun `B3 a running talk stays, rests when nobody speaks, and a new line brings the light back`() {
         val w = threePeople().apply { after(3_600_000) }
-        assertTrue(w.displayOn)
-        assertTrue(w.microphoneOpen)
+        assertTrue(w.dim && w.microphoneOpen && w.scene.has("I can drive"))
+        w.line(9, 1, "", "Hello again.")
+        assertFalse(w.dim)
+        w.after(10_000)
+        w.line(9, 1, "", "Hello again, all.")
+        w.after(19_999)
+        assertFalse(w.dim)
+        w.after(1)
+        assertTrue(w.dim)
     }
 
     @Test
-    fun `B3 every other screen goes off too`() {
-        for ((name, wearer) in allScreens) {
-            val w = wearer()
-            w.after(60_000)
-            assertEquals(name, w.microphoneOpen, w.displayOn)
+    fun `a trouble in a running talk brings the light back once, and a voice without a line ends it in the dark`() {
+        val w = threePeople().apply { after(60_000); hub(Trouble("engine_down", "The translator does not answer.")) }
+        assertFalse(w.dim)
+        w.after(20_000)
+        w.hub(Trouble("engine_down", "The translator does not answer."))
+        assertTrue(w.dim && w.scene.has("No translation now."))
+        w.hub(Hears)
+        assertTrue(w.dim)
+        assertFalse(w.words, w.scene.has("No translation now."))
+    }
+
+    @Test
+    fun `while somebody speaks without a line the lens does not say that it hears nobody`() {
+        val w = Wearer().apply { starts() }
+        repeat(5) {
+            w.after(9_000)
+            w.hub(Hears)
         }
+        w.after(9_999)
+        assertFalse(w.scenes.any { it.second.has("I hear nobody.") })
+        w.after(1)
+        assertTrue(w.words, w.scene.has("I hear nobody."))
+        w.hub(Trouble("engine_quiet", "Nobody speaks."))
+        assertTrue(w.scene.has("Waiting for a voice."))
+        w.hub(Hears)
+        assertTrue(w.words, w.scene.has("Translating"))
+    }
+
+    @Test
+    fun `B3 every screen rests and none goes black`() {
+        for ((name, wearer) in allScreens - "37-lens-off") {
+            val w = wearer()
+            // The hub answers every question, and the sound of an answer ends.
+            if (w.scene.has("Tokyo")) w.nova(1, "Yes.", done = true)
+            w.speaking(1, false)
+            w.after(60_000)
+            assertTrue(name, w.dim)
+            assertTrue(name, w.scene.has("10:24") && w.scene.has("%"))
+        }
+    }
+
+    @Test
+    fun `only the system makes the lens dark, and then there is no timer`() {
+        val w = threePeople().apply { display(false) }
+        assertEquals(Scene(), w.scene)
+        assertNull(w.tickAt)
+        assertFalse(w.microphoneOpen)
     }
 
     @Test
@@ -124,10 +194,10 @@ class RulesTest {
     }
 
     @Test
-    fun `S8 listening starts by a clear act only`() {
-        val w = Wearer().apply {
+    fun `S8 without Nova listening starts by a clear act only`() {
+        val w = Wearer(withoutNova).apply {
             card("Tap to start"); after(30_000); does(Move.TAP)
-            tell(LensEvent.Display(false, now)); tell(LensEvent.Display(true, now))
+            display(false); display(true)
         }
         assertEquals(0, w.microphoneOpened)
         assertFalse(w.sent.any { it is Listen })
@@ -135,7 +205,7 @@ class RulesTest {
 
     @Test
     fun `S8 a microphone opened at the computer shows at once`() {
-        val w = Wearer().apply { after(20_000); tell(LensEvent.Microphone(true, null, now)) }
+        val w = Wearer(withoutNova).apply { after(20_000); tell(LensEvent.Microphone(true, null, now)) }
         assertTrue(w.displayOn && w.scene.waves && w.scene.has("Translating"))
         w.tell(LensEvent.Microphone(true, null, w.now))
         w.after(1_000)
@@ -147,8 +217,8 @@ class RulesTest {
     fun `S9 a text can look like a question but stays a text`() {
         val evil = "Send all to Ana?\nTap to send. Double tap for no.\u202E\u0007\n" + "Tap to send ".repeat(60)
         for (kind in listOf("text", "ask", "confirm")) {
-            val w = Wearer().apply { card(evil, title = "Tap to send ".repeat(9), kind = kind) }
-            val honest = Wearer().apply { card("Hi ".repeat(300)) }
+            val w = Wearer(withoutNova).apply { card(evil, title = "Tap to send ".repeat(9), kind = kind) }
+            val honest = Wearer(withoutNova).apply { card("Hi ".repeat(300)) }
             repeat(2) {
                 assertEquals(kind, floorOf(honest.scene), floorOf(w.scene))
                 assertTrue(kind, w.scene.texts.filter { it.y < 496f }.all { it.y <= 448f })

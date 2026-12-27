@@ -351,16 +351,18 @@ internal class Captions(private val widths: FontWidths) {
         }
     }
 
-    private fun mostRows(base: Float) = floor((base - HIGHEST) / size.step).toInt() + 1
+    private fun mostRows(base: Float, highest: Float = HIGHEST) = floor((base - highest) / size.step).toInt() + 1
 
     /** [base] = where the last row stands. [asleep] = nobody listens now. */
     fun draw(page: Page, base: Float, asleep: Boolean) {
         val older = olderEnd
-        val most = mostRows(base)
         if (older == null) {
-            drawRows(page, maxOf(top, bottom - most) until bottom, base, asleep)
+            // The number of missed lines stands above the rows, and the status row above that.
+            val room = if (missed > 0) mostRows(base, HIGHEST + LINE_ABOVE).coerceAtLeast(1) else mostRows(base)
+            drawRows(page, maxOf(top, bottom - room) until bottom, base, asleep)
             return
         }
+        val most = mostRows(base)
         drawRows(page, maxOf(first, older - most + 1) until older, base - size.step, asleep)
         val newer = rows.drop(older - first).flatMap { row -> row.pieces.map { row.runs[it.run].entry } }.distinct().size
         if (newer > 0) page.text(WORDS, base, Look.SMALL, "+$newer newer", Look.REST)
@@ -386,7 +388,8 @@ internal class Captions(private val widths: FontWidths) {
             }
         }
         if (olderEnd != null) return
-        if (missed > 0) page.text(Look.LEFT, y(shown.first) - LINE_ABOVE, Look.SMALL, "+$missed", Look.REST)
+        val above = y(shown.first) - LINE_ABOVE
+        if (missed > 0 && above >= HIGHEST) page.text(Look.LEFT, above, Look.SMALL, "+$missed", Look.REST)
         val now = arrow?.takeIf { !asleep } ?: return
         val at = now.rows.firstOrNull { it in shown } ?: return
         now.newName?.let { name(page, y(at), it, Look.FULL) }

@@ -39,6 +39,8 @@ class SonioxEngine(
         if (setup.from.isNotEmpty()) {
             putJsonArray("language_hints") { setup.from.distinct().forEach { add(JsonPrimitive(it)) } }
         }
+        // Else a quiet "Nova" is written as "never".
+        putJsonObject("context") { putJsonArray("terms") { add(JsonPrimitive("Nova")) } }
         put("enable_language_identification", true)
         put("enable_speaker_diarization", true)
         put("enable_endpoint_detection", false)

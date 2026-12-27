@@ -83,6 +83,29 @@ data class Settings(
 @SerialName("trouble")
 data class Trouble(val what: String, val say: String) : ToGlasses
 
+/** Somebody speaks and the engine works, also when no line comes because the wearer understands the words. */
+@Serializable
+@SerialName("hears")
+data object Hears : ToGlasses
+
+/** [temp] = whole degrees Celsius outside. */
+@Serializable
+@SerialName("weather")
+data class Weather(val temp: Int) : ToGlasses
+
+/**
+ * One request to Nova, always whole. [ask] = what was heard. [say] = the answer so far; it only grows.
+ * A failure is an answer too. The spoken answer comes beside it as sound frames with [id] as their number.
+ */
+@Serializable
+@SerialName("nova")
+data class Nova(val id: Int, val ask: String, val say: String, val done: Boolean) : ToGlasses
+
+/** The wearer said it instead of tapping. [what] = `translate` or `stop`. */
+@Serializable
+@SerialName("do")
+data class Do(val what: String) : ToGlasses
+
 @Serializable
 @SerialName("ping")
 data class Ping(val ping: Int) : ToGlasses

@@ -149,7 +149,7 @@ class CaptionsTest {
     @Test
     fun `no letter while nobody knows who it is and there is no translation yet`() {
         val w = Wearer().apply { starts(); people("A"); line(1, null, "Sino yan", ""); after(200) }
-        assertEquals(listOf("Sino yan"), w.scene.texts.filter { it.y <= 448f }.map { it.text })
+        assertEquals(listOf("Sino yan"), w.scene.texts.filter { it.y > Look.TOP && it.y <= 448f }.map { it.text })
         w.line(1, null, "yan", "Who is")
         w.after(200)
         assertTrue(w.words, w.scene.texts.any { it.text == "?" })
@@ -243,16 +243,17 @@ class CaptionsTest {
         w.after(1_000)
         w.link(Link.CONNECTED)
         assertEquals(scene, w.scene)
-        assertEquals(2, w.sent.count { it is Listen && it.on })
+        assertEquals(2, w.listens.count { it.on && it.captions })
         w.link(Link.SEARCHING)
         w.after(31_000)
         assertTrue(w.words, w.scene.has("No connection."))
         w.link(Link.CONNECTED)
-        assertEquals(3, w.sent.count { it is Listen && it.on })
+        assertEquals(3, w.listens.count { it.on && it.captions })
         w.does(Move.TAP)
         w.link(Link.SEARCHING)
-        w.link(Link.CONNECTED)
         assertEquals(Listen(on = false), w.sent.last())
+        w.link(Link.CONNECTED)
+        assertEquals(3, w.listens.count { it.on && it.captions })
     }
 
     @Test

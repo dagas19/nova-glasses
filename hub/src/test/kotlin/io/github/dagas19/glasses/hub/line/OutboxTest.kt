@@ -3,7 +3,9 @@ package io.github.dagas19.glasses.hub.line
 import io.github.dagas19.glasses.core.wire.Bye
 import io.github.dagas19.glasses.core.wire.Card
 import io.github.dagas19.glasses.core.wire.Clear
+import io.github.dagas19.glasses.core.wire.Frame
 import io.github.dagas19.glasses.core.wire.Line
+import io.github.dagas19.glasses.core.wire.Nova
 import io.github.dagas19.glasses.core.wire.Patch
 import io.github.dagas19.glasses.core.wire.Ping
 import io.github.dagas19.glasses.core.wire.Put
@@ -12,6 +14,8 @@ import io.github.dagas19.glasses.core.wire.Who
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OutboxTest {
@@ -48,6 +52,26 @@ class OutboxTest {
         val card = Put(Card("card-7", "text", priority = "normal", ttl = 60))
         assertEquals(listOf(card), left(patch("progress" to 1), card))
         assertEquals(listOf(Clear("card-7"), card), left(patch("progress" to 1), Clear("card-7"), card))
+    }
+
+    @Test
+    fun `sound waits for the newest answer only`() {
+        fun numbers() = generateSequence(outbox::nextSound).map { it.number }.toList()
+        val piece = ShortArray(1)
+
+        outbox.add(Frame.sound(7, 0, piece))
+        val taken = outbox.nextSound()!!
+        assertTrue(outbox.wants(taken))
+        outbox.add(Frame.sound(7, 0, piece))
+        outbox.add(Nova(8, "", "", false))
+        assertFalse(outbox.wants(taken))
+        outbox.add(Frame.sound(7, 0, piece))
+        assertEquals(emptyList<Int>(), numbers())
+
+        outbox.add(Frame.sound(8, 0, piece))
+        outbox.add(Nova(8, "", "Noon.", true))
+        assertEquals(listOf(8), numbers())
+        assertEquals(listOf(Nova(8, "", "Noon.", true)), left())
     }
 
     @Test

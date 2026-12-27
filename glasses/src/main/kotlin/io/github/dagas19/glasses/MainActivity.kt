@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import io.github.dagas19.glasses.core.lens.Move
@@ -39,6 +38,8 @@ class MainActivity : Activity(), LensWindow {
         super.onCreate(savedInstanceState)
         view = SceneView(this, glasses.letters.paint)
         setContentView(view)
+        // The lens rests by its brightness. Dark is only what the wearer does: the button, a fold, taking them off.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         @Suppress("DEPRECATION")
         window.setDecorFitsSystemWindows(false)
         window.insetsController?.hide(WindowInsets.Type.systemBars())
@@ -69,11 +70,8 @@ class MainActivity : Activity(), LensWindow {
         view.scene = scene
     }
 
-    override fun light(on: Boolean, brightness: Float) {
-        view.visibility = if (on) View.VISIBLE else View.INVISIBLE
-        val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        if (on) window.addFlags(keepOn) else window.clearFlags(keepOn)
-        window.attributes = window.attributes.apply { screenBrightness = if (on) brightness else 0f }
+    override fun brightness(level: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = level }
     }
 
     override fun askForMicrophone() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)

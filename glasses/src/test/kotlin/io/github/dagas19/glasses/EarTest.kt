@@ -115,10 +115,12 @@ class EarTest {
 
     @Test
     fun `the hub gets the average of the four microphones and the finder each of them`() {
-        SoundPath(mic8, 0, out).piece(flat(mic8) { if (it in 2..5) it * 100 else 9000 }, 0)
+        val piece = flat(mic8) { if (it in 2..5) it * 100 else 9000 }
+        for (i in 8 until 16) piece[i] = if (i == 10) 700 else 0
+        SoundPath(mic8, 0, out).piece(piece, 0)
         val (atMs, pcm) = out.sounds.single()
         assertEquals(0L, atMs)
-        assertArrayEquals(ShortArray(640) { 350 }, pcm)
+        assertArrayEquals(ShortArray(640) { if (it == 1) 4096 else 8192 }, pcm)
         assertEquals(listOf(200, 300, 400, 500), out.raws.single().map { it[0].toInt() })
         assertEquals(listOf(640, 640, 640, 640), out.raws.single().map { it.size })
     }
@@ -126,9 +128,25 @@ class EarTest {
     @Test
     fun `one microphone at 48 kHz comes out at 16 kHz and tells no direction`() {
         val way = micWays.last()
-        SoundPath(way, 0, out).piece(ShortArray(way.pieceSize) { (it / 3 * 3 + it % 3).toShort() }, 0)
-        assertArrayEquals(ShortArray(640) { (it * 3 + 1).toShort() }, out.sounds.single().second)
+        SoundPath(way, 0, out).piece(ShortArray(way.pieceSize) { if (it / 3 % 2 == 0) (it % 3 * 100).toShort() else 25 }, 0)
+        assertArrayEquals(ShortArray(640) { if (it % 2 == 0) 8192 else 2048 }, out.sounds.single().second)
         assertTrue(out.raws.isEmpty())
+    }
+
+    @Test
+    fun `a voice of a quarter of one step is not lost`() {
+        SoundPath(mic8, 0, out).piece(flat(mic8) { if (it == 2) 1 else 0 }, 0)
+        assertArrayEquals(ShortArray(640) { 50 }, out.sounds.single().second)
+    }
+
+    @Test
+    fun `a quiet voice after a loud one is as loud within 4 s`() {
+        val path = SoundPath(mic8, 0, out)
+        for (i in 0 until 125) path.piece(flat(mic8) { if (i < 25) 4000 else if (i % 5 == 0) 2 else 80 }, i * 40L)
+        val loudness = out.sounds.map { it.second.max().toInt() }
+        assertEquals(8192, loudness[24])
+        assertTrue("at once ${loudness[26]}", loudness[26] in 160..200)
+        assertEquals(8192, loudness.last())
     }
 
     @Test
@@ -152,6 +170,46 @@ class EarTest {
         assertEquals(0, recorders.openNow)
         assertEquals(false to Ear.QUIET, out.states.last())
         assertEquals(125_000.0, clock.now.toDouble(), 100.0)
+    }
+
+    @Test
+    fun `B7 for the name alone the microphone stays open, and a translation gets its own 2 minutes`() {
+        listen(600_000) { way, atMs ->
+            ear.closeWhenQuiet = atMs >= 305_000
+            room(way)
+        }
+        ear.open()
+        assertEquals(false to Ear.QUIET, out.states.last())
+        assertEquals(425_000.0, clock.now.toDouble(), 100.0)
+    }
+
+    @Test
+    fun `it is told when sound begins to leave and when the quiet stops it`() {
+        listen(12_000) { way, atMs -> if (atMs in 10_000..10_999) voice(way) else room(way) }
+        ear.open()
+        assertEquals(listOf(true, false, true, false), out.sending)
+    }
+
+    @Test
+    fun `every 30 s in which sound left the log says how loud each channel was and how many pieces left`() {
+        listen(110_000) { way, atMs -> flat(way) { if (atMs in 80_000..80_099) -300 * it else 10 + it } }
+        ear.open()
+        val rows = out.logs.drop(1)
+        assertEquals(
+            listOf("[10,11,12,13,14,15,16,17]", "[10,300,600,900,1200,1500,1800,2100]"),
+            rows.map { it["levels"].toString() },
+        )
+        assertEquals(out.sounds.size, rows.sumOf { it["sent"].toString().toInt() })
+    }
+
+    @Test
+    fun `B1 a microphone that opens after it was closed does not count as open`() {
+        val recorders = FakeRecorders(clock) { way, _ -> room(way) }
+        ear = Ear({ way -> ear.close(); recorders.open(way) }, { it.run() }, clock, out)
+        ear.open()
+        assertEquals(listOf(false to null), out.states)
+        assertEquals(1, recorders.tried.size)
+        assertEquals(0, recorders.openNow)
     }
 
     @Test

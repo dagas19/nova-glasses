@@ -46,10 +46,6 @@ internal sealed interface ToPage {
     data class Picture(val scene: Scene, val widths: List<Float>) : ToPage
 
     @Serializable
-    @SerialName("display")
-    data class Display(val on: Boolean) : ToPage
-
-    @Serializable
     @SerialName("brightness")
     data class Brightness(val level: Float) : ToPage
 

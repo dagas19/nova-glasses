@@ -3,11 +3,14 @@ package io.github.dagas19.glasses.core.lens
 import kotlin.math.exp
 import kotlin.math.sin
 
-/** The places and sizes all screens share. Everything rests on [FLOOR] and [BASE] and grows upward. */
+/** The places and sizes all screens share. Everything rests on [FLOOR] and [BASE] and grows upward, up to [TOP]. */
 internal object Look {
     const val LEFT = 24f
     const val RIGHT = 456f
     const val ROOM = RIGHT - LEFT
+
+    /** The status row: time, temperature, battery. */
+    const val TOP = 186f
 
     /** The bottom row: what this is, and what a tap does now. */
     const val FLOOR = 496f
@@ -18,6 +21,7 @@ internal object Look {
     const val BIG = 84f
     const val SAY = 40f
     const val BODY = 32f
+    const val STATUS = 28f
     const val SMALL = 26f
 
     const val FULL = 1f
@@ -30,6 +34,7 @@ internal object Look {
 internal class Page(val widths: FontWidths) {
     private val texts = mutableListOf<Scene.Text>()
     private val strokes = mutableListOf<Scene.Stroke>()
+    private var wordEnd = 0f
 
     fun scene() = Scene(texts = texts.toList(), strokes = strokes.toList())
 
@@ -54,12 +59,14 @@ internal class Page(val widths: FontWidths) {
         val size = if (act) Look.BODY else Look.SMALL
         val light = if (act) Look.FULL else Look.REST
         if (word.isNotEmpty()) text(Look.LEFT, Look.FLOOR, size, word, light)
+        wordEnd = Look.LEFT + widths.width(word, size)
         if (hint.isNotEmpty()) textTo(Look.RIGHT, Look.FLOOR, size, hint, light)
     }
 
-    /** Drawn while the microphone is open, and never else. */
+    /** Drawn while the microphone is open, and never else. A long word in the bottom row moves it to the right. */
     fun wave() {
-        strokes += Scene.Stroke(wavePoints)
+        val middle = if (wordEnd < WAVE_MIDDLE - WAVE_HALF) WAVE_MIDDLE else Look.RIGHT - WAVE_HALF
+        strokes += Scene.Stroke(wavePoints.map { Scene.Point(middle + it.x, it.y) })
     }
 
     fun rows(rows: List<String>, last: Float, size: Float, step: Float, light: Float = Look.FULL) {
@@ -67,13 +74,13 @@ internal class Page(val widths: FontWidths) {
     }
 
     companion object {
-        const val WAVE_MIDDLE = 236f
-        const val WAVE_HALF = 52
+        const val WAVE_MIDDLE = 225f
+        const val WAVE_HALF = 36
         const val WAVE_Y = 490f
 
         private val wavePoints = (-WAVE_HALF..WAVE_HALF step 2).map {
             val height = 9 * exp(-(it / 26f) * (it / 26f))
-            Scene.Point(WAVE_MIDDLE + it, WAVE_Y + height * (0.75f * sin(it / 4.4f) + 0.35f * sin(it / 2.6f + 1)))
+            Scene.Point(it.toFloat(), WAVE_Y + height * (0.75f * sin(it / 4.4f) + 0.35f * sin(it / 2.6f + 1)))
         }
     }
 }

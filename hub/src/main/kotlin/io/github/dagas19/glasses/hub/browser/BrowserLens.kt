@@ -9,6 +9,7 @@ import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Bye
 import io.github.dagas19.glasses.core.wire.Frame
+import io.github.dagas19.glasses.core.wire.Got
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Quiet
 import io.github.dagas19.glasses.core.wire.ToGlasses
@@ -48,7 +49,6 @@ internal class BrowserLens(
     private val clock = settings.clock
     private val inbox = Channel<suspend CoroutineScope.() -> Unit>(Channel.UNLIMITED)
     private var shown: Scene? = null
-    private var display = true
     private var tickAt: Long? = null
     private var tick: Job? = null
 
@@ -59,8 +59,23 @@ internal class BrowserLens(
     private var pageToHubMs: Long? = null
     private var replaced = false
 
+    /** The number of the answer whose sound comes now, and of the last one that was over. */
+    private var speaking: Int? = null
+    private var over: Int? = null
+
     override fun send(m: ToGlasses) = later {
         if (m is Bye) replaced = true else tell(LensEvent.FromHub(HubEvent.Message(m), clock()))
+    }
+
+    /** The page does not play it. Its end is told, so that the hub goes on as with real glasses. */
+    override fun sound(number: Int, pcm: ShortArray) = later {
+        if (number == over) return@later
+        if (number != speaking) {
+            speaking?.let { endAnswer(it, "stopped") }
+            speaking = number
+            tell(LensEvent.Speaking(number, true, clock()))
+        }
+        if (pcm.isEmpty()) endAnswer(number, "spoken")
     }
 
     fun fromPage(m: FromPage) = later {
@@ -115,18 +130,29 @@ internal class BrowserLens(
         when (effect) {
             is LensEffect.Send -> say(effect.message)
             is LensEffect.Microphone -> switchMicrophone(effect.open)
-            is LensEffect.Display -> if (effect.on != display) {
-                display = effect.on
-                toPage(ToPage.Display(effect.on))
-                later { tell(LensEvent.Display(effect.on, clock())) }
-            }
+            // The page is never dark.
+            is LensEffect.LightUp -> Unit
+            is LensEffect.StopSpeaking -> later { endAnswer(effect.id, "stopped") }
             is LensEffect.Brightness -> toPage(ToPage.Brightness(effect.level))
             is LensEffect.Save -> toPage(ToPage.Save(effect.name, effect.value))
             is LensEffect.TickAt -> planTick(effect.atMs)
         }
     }
 
+    private suspend fun CoroutineScope.endAnswer(number: Int, how: String) {
+        if (number == over) return
+        over = number
+        if (number == speaking) speaking = null
+        links.message(this@BrowserLens, Got("nova-$number", how, clock()))
+        tell(LensEvent.Speaking(number, false, clock()))
+    }
+
     private suspend fun say(m: ToHub) {
+        // Nobody says "Nova" in a saved talk, so it ends together with its captions.
+        if (m is Listen && m.on && !m.captions && source == SAMPLE) return later {
+            opened(false)
+            source = COMPUTER
+        }
         if (m is Listen) {
             listening = m.on
             toPage(ToPage.Sample(m.on && source == SAMPLE))

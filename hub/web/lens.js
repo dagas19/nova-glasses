@@ -12,7 +12,6 @@ const microphoneButton = element("microphone");
 
 let socket = null;
 let picture = null;
-let displayOn = true;
 let brightness = 1;
 let samplePlaying = false;
 let microphoneMissing = null;
@@ -52,10 +51,9 @@ function draw() {
     });
 }
 
-function showDisplay() {
+function showBrightness() {
     // Half the light is easy to read on a clear lens at night, but not on a computer's screen.
-    canvas.style.opacity = displayOn ? 0.6 + 0.4 * brightness : 0;
-    element("state").textContent = displayOn ? "The lens is on." : "The lens is off. Press Enter to wake it.";
+    canvas.style.opacity = 0.6 + 0.4 * brightness;
 }
 
 // The line to the hub
@@ -67,22 +65,18 @@ function tell(message) {
 const onMessage = {
     about(m) {
         microphoneMissing = m.microphoneMissing;
-        displayOn = true;
         brightness = 1;
-        showDisplay();
+        showBrightness();
+        element("state").textContent = "The lens is on.";
         setButtons(true);
     },
     picture(m) {
         picture = m;
         draw();
     },
-    display(m) {
-        displayOn = m.on;
-        showDisplay();
-    },
     brightness(m) {
         brightness = m.level;
-        showDisplay();
+        showBrightness();
     },
     save(m) {
         localStorage.setItem(SAVED, JSON.stringify({ ...saved(), [m.name]: m.value }));
@@ -226,7 +220,7 @@ function showButtons() {
     microphoneButton.classList.toggle("on", on);
     state.classList.toggle("on", on);
     state.textContent = on
-        ? `The microphone is ON. ${waitingForVoice ? "Waiting for a voice." : "The lens shows what it hears."}`
+        ? `The microphone is ON. ${waitingForVoice ? "Waiting for a voice." : "The lens is listening."}`
         : microphoneMissing || state.dataset.trouble || "The microphone is off.";
 }
 
@@ -237,8 +231,9 @@ sampleButton.onclick = async () => {
 };
 
 microphoneButton.onclick = () => {
-    microphoneAllowed = true;
-    setMicrophone(microphone === null);
+    // Turned off here, the lens may not open it again by itself.
+    microphoneAllowed = microphone === null;
+    setMicrophone(microphoneAllowed);
 };
 
 for (const button of document.querySelectorAll("[data-move]")) {

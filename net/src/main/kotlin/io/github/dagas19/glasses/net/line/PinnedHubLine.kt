@@ -5,6 +5,7 @@ import io.github.dagas19.glasses.core.link.HubLine
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Bye
 import io.github.dagas19.glasses.core.wire.Frame
+import io.github.dagas19.glasses.core.wire.FrameKind
 import io.github.dagas19.glasses.core.wire.Hello
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Ping
@@ -22,6 +23,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -78,7 +80,7 @@ class PinnedHubLine(
     override fun send(m: ToHub) = worker.run {
         val before = patienceMs()
         if (m is State) display = m.display
-        if (m is Listen) listening = m.on
+        if (m is Listen) listening = m.on && m.captions
         // The hub changes the time between its pings now and sends one at once.
         if (patienceMs() != before) {
             round?.let {
@@ -187,6 +189,17 @@ class PinnedHubLine(
         if (message is Bye) refused(message) else feed()
     }
 
+    private fun heard(round: Round, bytes: ByteString) {
+        if (round !== this.round) return
+        round.heardAt = now()
+        val frame = try {
+            Frame.read(bytes.toByteArray())
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (frame?.kind == FrameKind.SOUND_PCM) tell(HubEvent.Sound(frame.number, frame.pcm()))
+    }
+
     /** The hub does not want us now. Asking again soon would change nothing. */
     private fun refused(bye: Bye) {
         round?.welcomeAt = null
@@ -234,6 +247,8 @@ class PinnedHubLine(
         override fun onOpen(webSocket: WebSocket, response: Response) = worker.run { opened(round, webSocket) }
 
         override fun onMessage(webSocket: WebSocket, text: String) = worker.run { heard(round, text) }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) = worker.run { heard(round, bytes) }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             webSocket.close(NORMAL, null)

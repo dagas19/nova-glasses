@@ -10,7 +10,8 @@ class TestWorker : Worker {
 
     private val arrived = ArrayDeque<() -> Unit>()
     private val later = mutableListOf<Later>()
-    private var now = 0L
+    var now = 0L
+        private set
 
     override fun run(work: () -> Unit) {
         arrived += work
@@ -39,6 +40,48 @@ class TestWorker : Worker {
             next.work()
         }
         now = end
+    }
+}
+
+/** Remembers what it was asked. The test gives the answers. */
+class FakeBrain : Brain {
+    val asked = mutableListOf<String>()
+    var ready = 0
+    var stops = 0
+    var closed = false
+    lateinit var out: (BrainEvent) -> Unit
+
+    override fun getReady() {
+        ready++
+    }
+
+    override fun ask(request: String, out: (BrainEvent) -> Unit) {
+        asked += request
+        this.out = out
+    }
+
+    override fun stop() {
+        stops++
+    }
+
+    override fun close() {
+        closed = true
+    }
+}
+
+/** Is still speaking until the test says how much sound came out. */
+class FakeVoice : Voice {
+    class Sentence(val text: String, private val done: (ShortArray) -> Unit) {
+        var cancelled = false
+
+        fun sounds(samples: Int) = done(ShortArray(samples) { 1 })
+    }
+
+    val said = mutableListOf<Sentence>()
+
+    override fun say(text: String, done: (ShortArray) -> Unit): Waiting {
+        val sentence = Sentence(text, done).also { said += it }
+        return Waiting { sentence.cancelled = true }
     }
 }
 

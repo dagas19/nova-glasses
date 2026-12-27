@@ -24,6 +24,9 @@ sealed interface HubEvent {
 
     data class LinkChanged(val link: Link) : HubEvent
 
+    /** A piece of a spoken answer, 16 kHz, one channel. [number] = the id of its `Nova`. Empty = that was all. */
+    class Sound(val number: Int, val pcm: ShortArray) : HubEvent
+
     /** The connection was too slow: the sound between these times never left the glasses. */
     data class SoundLost(val fromMs: Long, val toMs: Long) : HubEvent
 }

@@ -4,14 +4,17 @@ import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Card
 import io.github.dagas19.glasses.core.wire.Clear
+import io.github.dagas19.glasses.core.wire.Do
 import io.github.dagas19.glasses.core.wire.Got
+import io.github.dagas19.glasses.core.wire.Hears
 import io.github.dagas19.glasses.core.wire.Line
-import io.github.dagas19.glasses.core.wire.Listen
+import io.github.dagas19.glasses.core.wire.Nova
 import io.github.dagas19.glasses.core.wire.Put
 import io.github.dagas19.glasses.core.wire.Settings
 import io.github.dagas19.glasses.core.wire.Sync
 import io.github.dagas19.glasses.core.wire.ToGlasses
 import io.github.dagas19.glasses.core.wire.Trouble
+import io.github.dagas19.glasses.core.wire.Weather
 import io.github.dagas19.glasses.core.wire.Who
 
 private const val GLANCE_MS = 10_000L
@@ -21,6 +24,7 @@ private const val MARK_MS = 600L
 private const val TEXT_EVERY_MS = 100L
 private const val NOBODY_MS = 10_000L
 private const val LINK_LOST_MS = 2_000L
+private const val WEATHER_MS = 2 * 3_600_000L
 
 /** Not a fault: the engine rests until somebody speaks. */
 private const val ENGINE_QUIET = "engine_quiet"
@@ -33,7 +37,7 @@ private val row = listOf(Screen.HOME, Screen.TRANSLATE, Screen.STATUS)
 
 private enum class Talk { READY, RUNNING, PAUSED }
 
-/** All screens and moves of v0.1. */
+/** All screens and moves. */
 class NovaLens(private val widths: FontWidths) : Lens {
     private val effects = mutableListOf<LensEffect>()
     private var now = 0L
@@ -43,8 +47,13 @@ class NovaLens(private val widths: FontWidths) : Lens {
 
     /** The display itself said that it is on. [displayOn] is true from the moment we ask for it. */
     private var lit = false
+    private var worn = true
     private var screen = Screen.HOME
     private var activeAt = 0L
+    private var movedAt = 0L
+
+    /** Nothing happened for a while: the lens is as dark as it can still be read. */
+    private var resting = false
     private var offAt = 0L
     private var mark: Move? = null
     private var markUntil = 0L
@@ -56,6 +65,8 @@ class NovaLens(private val widths: FontWidths) : Lens {
 
     private var time = ""
     private var charge: Charge? = null
+    private var outside: Int? = null
+    private var outsideUntil = 0L
     private var link = Link.SEARCHING
     private var linkLostAt = 0L
 
@@ -72,9 +83,11 @@ class NovaLens(private val widths: FontWidths) : Lens {
     private var engineWaits = false
     private var voiceAt = 0L
 
-    private var microphoneOpen = false
-    private var opening = false
-    private var closing = false
+    private val listening = Listening(effects::add)
+    private val answering = Answering(widths)
+
+    private val welcoming get() = screen == Screen.HELLO || screen == Screen.THREE_MOVES
+    private val nameWanted get() = options.nova && lit && worn && link == Link.CONNECTED && !welcoming
 
     override fun scene() = shown
 
@@ -93,12 +106,15 @@ class NovaLens(private val widths: FontWidths) : Lens {
             is LensEvent.Microphone -> microphone(e.open, e.trouble)
             is LensEvent.Display -> {
                 lit = e.on
-                if (e.on) wake() else goOff(bySystem = true)
+                if (e.on) wake() else goOff()
             }
             is LensEvent.Battery -> charge = Charge(e.percent, e.charging)
+            is LensEvent.Worn -> worn = e.on
+            is LensEvent.Speaking -> answering.speaking(e.id, e.on, now)
             is LensEvent.TimeOfDay -> time = e.text
             is LensEvent.Tick -> tickAt = null
         }
+        listening.follow(options, captions = talk == Talk.RUNNING, name = nameWanted, now)
         if (captions.changed && (e is LensEvent.Moved || now >= laidAt + TEXT_EVERY_MS)) layCaptions()
         seeNewest()
         shown = draw()
@@ -112,7 +128,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
         screen = if (WELCOMED in saved) Screen.HOME else Screen.HELLO
         activeAt = now
         linkLostAt = now
-        effects += LensEffect.Brightness(options.brightness / BRIGHTEST.toFloat())
+        chosenBrightness()
     }
 
     // Moves
@@ -120,26 +136,47 @@ class NovaLens(private val widths: FontWidths) : Lens {
     private fun moved(move: Move) {
         if (!displayOn) {
             if (move == Move.TAP) {
-                effects += LensEffect.Display(true)
+                effects += LensEffect.LightUp
                 wake()
             }
             return
         }
+        if (resting && talk == Talk.PAUSED && now - activeAt > IN_USE_MS) stop()
         val before = draw(withMark = false)
-        activeAt = now
+        active()
+        movedAt = now
         justCame = false
         mark = null
+        if (answering.shown) moveAnswer(move) else moveScreen(move)
+        if (captions.changed) layCaptions()
+        if (draw(withMark = false) == before) {
+            mark = move
+            markUntil = now + MARK_MS
+        }
+    }
+
+    private fun moveAnswer(move: Move) {
+        when (move) {
+            Move.TAP -> {
+                val speaking = answering.speaking
+                when {
+                    speaking != null -> effects += LensEffect.StopSpeaking(speaking)
+                    answering.done && answering.pages == 1 -> dropAnswer()
+                    else -> answering.nextPage(now)
+                }
+            }
+            Move.DOUBLE_TAP -> dropAnswer()
+            Move.FORWARD, Move.BACK, Move.LONG_PRESS -> Unit
+        }
+    }
+
+    private fun moveScreen(move: Move) {
         when (move) {
             Move.TAP -> tap()
             Move.DOUBLE_TAP -> doubleTap()
             Move.FORWARD -> swipe(1)
             Move.BACK -> swipe(-1)
             Move.LONG_PRESS -> Unit
-        }
-        if (captions.changed) layCaptions()
-        if (displayOn && draw(withMark = false) == before) {
-            mark = move
-            markUntil = now + MARK_MS
         }
     }
 
@@ -156,10 +193,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
                 screen = Screen.SENT_TEXT
             }
             Screen.SENT_TEXT -> opened?.let { page = (page + 1) % widths.pagesOf(it).size.coerceAtLeast(1) }
-            Screen.TRANSLATE -> when {
-                talk == Talk.RUNNING -> pause(null)
-                link != Link.NOT_PAIRED -> listen(openMicrophone = true)
-            }
+            Screen.TRANSLATE -> if (talk == Talk.RUNNING) pause(null) else startTalk()
             Screen.STATUS -> {
                 option = Option.BRIGHTNESS
                 changing = false
@@ -171,7 +205,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
 
     private fun doubleTap() {
         when (screen) {
-            Screen.HELLO, Screen.HOME -> goOff(bySystem = false)
+            Screen.HELLO, Screen.HOME -> rest()
             Screen.THREE_MOVES -> screen = Screen.HELLO
             Screen.SENT_TEXT, Screen.STATUS -> screen = Screen.HOME
             Screen.TRANSLATE -> if (talk == Talk.READY) screen = Screen.HOME else stop()
@@ -194,35 +228,54 @@ class NovaLens(private val widths: FontWidths) : Lens {
         if (!options.change(option, step)) return
         effects += options.save(option)
         if (option == Option.SIZE) captions.size = options.size
-        if (option == Option.BRIGHTNESS) effects += LensEffect.Brightness(options.brightness / BRIGHTEST.toFloat())
+        if (option == Option.BRIGHTNESS) chosenBrightness()
     }
 
     // The display
 
+    private fun chosenBrightness() {
+        effects += LensEffect.Brightness(options.brightness / BRIGHTEST.toFloat())
+    }
+
+    private fun active() {
+        activeAt = now
+        if (!resting) return
+        resting = false
+        chosenBrightness()
+    }
+
+    /** The lens is never black while it is worn. */
+    private fun rest() {
+        resting = true
+        justCame = false
+        changing = false
+        effects += LensEffect.Brightness(1f / BRIGHTEST)
+        val left = screen == Screen.TRANSLATE && talk != Talk.RUNNING || screen == Screen.STATUS || screen == Screen.SETTINGS
+        if (left) screen = Screen.HOME
+    }
+
     private fun wake() {
         if (displayOn) return
         displayOn = true
-        activeAt = now
+        active()
         val inUse = now - offAt <= IN_USE_MS
         if (!inUse && talk == Talk.PAUSED) stop()
-        val welcoming = screen == Screen.HELLO || screen == Screen.THREE_MOVES
         if (!welcoming && (!inUse || screen == Screen.HOME)) screen = Screen.TRANSLATE
     }
 
-    private fun goOff(bySystem: Boolean) {
+    private fun goOff() {
         if (!displayOn) return
         displayOn = false
-        lit = false
         offAt = now
         mark = null
         justCame = false
-        if (!bySystem) effects += LensEffect.Display(false)
+        dropAnswer()
         if (talk == Talk.RUNNING) pause(null)
     }
 
-    /** Null = this screen stays. */
+    /** Null = nothing to wait for. */
     private fun restAt(): Long? = when {
-        talk == Talk.RUNNING -> null
+        resting || answering.shown -> null
         screen == Screen.STATUS || screen == Screen.HOME && !justCame -> activeAt + GLANCE_MS
         screen == Screen.TRANSLATE && talk == Talk.READY -> activeAt + GLANCE_MS
         else -> activeAt + READ_MS
@@ -230,26 +283,22 @@ class NovaLens(private val widths: FontWidths) : Lens {
 
     // The talk
 
-    /** Listening begins only here: after a tap, or when the wearer opened the microphone at the computer. */
-    private fun listen(openMicrophone: Boolean) {
+    private fun startTalk() {
+        if (link != Link.NOT_PAIRED) listen()
+    }
+
+    /** Lines begin only here: after a tap or a word to Nova, or when the wearer opened the microphone at the computer. */
+    private fun listen() {
         if (talk == Talk.READY) captions.clear() else captions.seal()
         captions.newest()
         talk = Talk.RUNNING
         whyPaused = null
         engineAnswered()
         linkLostAt = now
-        sendListen()
-        if (openMicrophone) {
-            effects += LensEffect.Microphone(true)
-            opening = true
-        }
+        active()
     }
 
-    private fun sendListen() {
-        effects += LensEffect.Send(Listen(on = true, from = options.spoken, to = options.read))
-    }
-
-    /** No message says that a trouble is over: the next words do. */
+    /** A trouble is over when the engine hears somebody again, with words for the lens or without. */
     private fun engineAnswered() {
         trouble = null
         engineWaits = false
@@ -257,60 +306,36 @@ class NovaLens(private val widths: FontWidths) : Lens {
     }
 
     private fun pause(why: Notice?) {
-        if (talk == Talk.RUNNING) closeMicrophone()
         talk = Talk.PAUSED
         whyPaused = why
         captions.silent()
         captions.newest()
-        activeAt = now
+        active()
     }
 
     private fun stop() {
-        if (talk == Talk.RUNNING) closeMicrophone()
         talk = Talk.READY
         whyPaused = null
         captions.clear()
     }
 
-    private fun closeMicrophone() {
-        if (microphoneOpen || opening) {
-            effects += LensEffect.Microphone(false)
-            closing = true
-        }
-        effects += LensEffect.Send(Listen(on = false))
-    }
-
     private fun microphone(open: Boolean, problem: String?) {
-        microphoneOpen = open
-        if (open) {
-            closing = false
-            if (talk != Talk.RUNNING) {
-                if (opening) {
-                    effects += LensEffect.Microphone(false)
-                    closing = true
-                } else {
-                    openedElsewhere()
-                }
-            }
-            opening = false
-            return
+        if (open) whyPaused = null
+        when (listening.changed(open, now)) {
+            MicrophoneNews.AS_ASKED -> Unit
+            MicrophoneNews.OPENED_ELSEWHERE -> openedElsewhere()
+            MicrophoneNews.LOST ->
+                if (talk == Talk.RUNNING) pause(problem?.let { Notice("The microphone is off.", clean(it)) })
         }
-        // The answer to our own closing may come after the next opening was asked for.
-        if (closing && problem == null) {
-            closing = false
-            return
-        }
-        opening = false
-        if (talk == Talk.RUNNING) pause(problem?.let { Notice("The microphone is off.", clean(it)) })
     }
 
     private fun openedElsewhere() {
         if (!displayOn) {
-            effects += LensEffect.Display(true)
+            effects += LensEffect.LightUp
             wake()
         }
         screen = Screen.TRANSLATE
-        listen(openMicrophone = false)
+        listen()
     }
 
     private fun layCaptions() {
@@ -326,11 +351,17 @@ class NovaLens(private val widths: FontWidths) : Lens {
             is HubEvent.LinkChanged -> {
                 val was = link
                 link = e.link
-                if (was == Link.CONNECTED && link != Link.CONNECTED) linkLostAt = now
-                val back = was != Link.CONNECTED && link == Link.CONNECTED
-                if (back && talk == Talk.RUNNING) sendListen()
+                if (was == Link.CONNECTED && link != Link.CONNECTED) {
+                    linkLostAt = now
+                    answering.cut(now)
+                }
+                if (was != Link.CONNECTED && link == Link.CONNECTED) {
+                    trouble = null
+                    listening.tellAgain()
+                }
             }
             is HubEvent.SoundLost -> if (talk == Talk.RUNNING) captions.gap()
+            is HubEvent.Sound -> Unit
         }
     }
 
@@ -339,6 +370,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
             is Line -> if (talk != Talk.READY) {
                 captions.line(m, now)
                 engineAnswered()
+                if (talk == Talk.RUNNING) active()
             }
             is Who -> if (talk != Talk.READY) {
                 captions.people(m.people)
@@ -359,8 +391,47 @@ class NovaLens(private val widths: FontWidths) : Lens {
                 captions.size = options.size
                 effects += options.save(Option.SIZE)
             }
-            is Trouble -> if (m.what == ENGINE_QUIET) engineWaits = true else trouble = clean(m.say)
+            is Hears -> engineAnswered()
+            is Trouble -> if (m.what == ENGINE_QUIET) engineWaits = true else troubled(clean(m.say))
+            is Weather -> {
+                outside = m.temp
+                outsideUntil = now + WEATHER_MS
+            }
+            is Nova -> answer(m)
+            is Do -> if (displayOn && !welcoming) toldTo(m.what)
             else -> Unit
+        }
+    }
+
+    private fun troubled(why: String) {
+        if (talk == Talk.RUNNING && why != trouble) active()
+        trouble = why
+    }
+
+    private fun answer(m: Nova) {
+        if (!displayOn || !answering.take(m, now)) return
+        answering.speaking?.takeIf { it != m.id }?.let { effects += LensEffect.StopSpeaking(it) }
+        // It was not meant for Nova after all, or it was an order that needs no answer.
+        if (m.done && m.say.isEmpty()) answering.leave()
+        active()
+    }
+
+    private fun dropAnswer() {
+        answering.close()?.let { effects += LensEffect.StopSpeaking(it) }
+    }
+
+    private fun toldTo(what: String) {
+        when (what) {
+            "translate" -> {
+                dropAnswer()
+                active()
+                screen = Screen.TRANSLATE
+                if (talk != Talk.RUNNING) startTalk()
+            }
+            "stop" -> if (talk != Talk.READY) {
+                active()
+                stop()
+            }
         }
     }
 
@@ -377,19 +448,16 @@ class NovaLens(private val widths: FontWidths) : Lens {
         if (old != null && old.title == text.title && old.paragraphs == text.paragraphs) return
         newest = text
         if (!displayOn) {
-            effects += LensEffect.Display(true)
+            effects += LensEffect.LightUp
             displayOn = true
-            if (screen != Screen.HELLO && screen != Screen.THREE_MOVES) screen = Screen.HOME
-            activeAt = now
+            if (!welcoming) screen = Screen.HOME
         }
-        if (screen == Screen.HOME) {
-            activeAt = now
-            justCame = true
-        }
+        active()
+        if (screen == Screen.HOME) justCame = true
     }
 
     private fun seeNewest() {
-        val text = newest?.takeIf { lit && screen == Screen.HOME && !it.seen } ?: return
+        val text = newest?.takeIf { lit && screen == Screen.HOME && !answering.shown && !it.seen } ?: return
         newest = text.copy(seen = true)
         effects += LensEffect.Send(Got(text.id, "shown", now))
     }
@@ -399,11 +467,16 @@ class NovaLens(private val widths: FontWidths) : Lens {
     private fun timePasses() {
         captions.timePasses(now)
         newest = newest?.takeIf { now < it.untilMs }
-        if (captions.readingOlder && now >= activeAt + READ_MS) captions.newest()
-        if (displayOn && restAt()?.let { now >= it } == true) goOff(bySystem = false)
+        outside = outside?.takeIf { now < outsideUntil }
+        if (captions.readingOlder && now >= movedAt + READ_MS) captions.newest()
+        if (answering.closeAt?.let { now >= it } == true) {
+            answering.leave()
+            active()
+        }
+        if (displayOn && restAt()?.let { now >= it } == true) rest()
     }
 
-    /** At rest there is no timer at all. A tick that comes too early does no harm, so one is not moved to later. */
+    /** With a dark display there is no timer at all. A tick that comes too early does no harm, so one is not moved to later. */
     private fun askForTick() {
         val next = if (displayOn) nextTimes().filter { it > now }.minOrNull() else null
         val asked = tickAt
@@ -414,9 +487,12 @@ class NovaLens(private val widths: FontWidths) : Lens {
 
     private fun nextTimes(): List<Long> = buildList {
         restAt()?.let(::add)
+        answering.closeAt?.let(::add)
+        addAll(listening.nextTimes(nameWanted))
+        if (outside != null) add(outsideUntil)
         if (mark != null) add(markUntil)
         if (captions.changed) add(laidAt + TEXT_EVERY_MS)
-        if (captions.readingOlder) add(activeAt + READ_MS)
+        if (captions.readingOlder) add(movedAt + READ_MS)
         newest?.let { add(it.untilMs) }
         if (talk == Talk.RUNNING) {
             addAll(captions.nextTimes())
@@ -430,44 +506,64 @@ class NovaLens(private val widths: FontWidths) : Lens {
     private fun draw(withMark: Boolean = true): Scene {
         if (!displayOn) return Scene()
         val p = Page(widths)
-        when (screen) {
-            Screen.HELLO -> {
-                p.hello(link)
-                p.foot(word(if (link == Link.CONNECTED) "" else "I keep trying"), "Tap to go on")
-            }
-            Screen.THREE_MOVES -> {
-                p.threeMoves()
-                p.foot(word("That is all"), "Tap to begin")
-            }
-            Screen.HOME -> {
-                p.home(time, charge, newest)
-                p.foot(word(wordsOf(link)), if (newest == null) "" else "Tap to open")
-            }
-            Screen.SENT_TEXT -> opened?.let {
-                val pages = widths.pagesOf(it).size
-                p.sentText(it, page)
-                if (pages > 1) p.foot(word("Page ${page + 1} of $pages"), "Tap for the next page") else p.foot(word("Double tap to close"), "")
-            }
-            Screen.TRANSLATE -> p.translate()
-            Screen.STATUS -> {
-                p.status(charge, link)
-                p.foot(word(""), "Tap for settings")
-            }
-            Screen.SETTINGS -> {
-                p.settings(options, option, changing)
-                p.foot(word(if (changing) "Swipe to change" else "Swipe to choose"), if (changing) "Tap when done" else "Tap to change")
-            }
+        if (answering.shown) p.answer() else p.screen()
+        if (screen != Screen.HOME || answering.shown) {
+            p.top(time, outside, charge)
+            if (newest?.seen == false) p.dot(Look.RIGHT - 4, 470f, 8f)
         }
-        if (microphoneOpen) p.wave()
-        if (newest?.seen == false && screen != Screen.HOME) p.dot(Look.RIGHT - 4, 470f, 8f)
+        if (listening.open) p.wave()
         if (withMark && now < markUntil) mark?.let { p.heard(it) }
         return p.scene()
     }
 
+    private fun Page.screen() {
+        when (screen) {
+            Screen.HELLO -> {
+                hello(link)
+                foot(word(if (link == Link.CONNECTED) "" else "I keep trying"), "Tap to go on")
+            }
+            Screen.THREE_MOVES -> {
+                threeMoves()
+                foot(word("That is all"), "Tap to begin")
+            }
+            Screen.HOME -> {
+                home(time, outside, charge, newest)
+                foot(word(wordsOf(link)), if (newest == null) "" else "Tap to open")
+            }
+            Screen.SENT_TEXT -> opened?.let {
+                sentText(it, page)
+                val pages = widths.pagesOf(it).size
+                if (pages > 1) pageFoot(page, pages) else foot("Double tap to close", "")
+            }
+            Screen.TRANSLATE -> translate()
+            Screen.STATUS -> {
+                status(charge, link)
+                foot(word(""), "Tap for settings")
+            }
+            Screen.SETTINGS -> {
+                settings(options, option, changing)
+                foot("Swipe", if (changing) "Tap when done" else "Tap to change")
+            }
+        }
+    }
+
+    private fun Page.answer() {
+        answering.draw(this)
+        when {
+            answering.asking -> foot("Thinking", "")
+            answering.speaking != null -> foot("Speaking", "Tap to stop")
+            answering.pages > 1 -> pageFoot(answering.page, answering.pages)
+            else -> foot(word(""), if (answering.done) "Tap to close" else "")
+        }
+    }
+
+    private fun Page.pageFoot(page: Int, pages: Int) = foot("Page ${page + 1} of $pages", "Tap for more")
+
     private fun word(usual: String) = when {
-        !microphoneOpen -> usual
+        !listening.open -> usual
         talk == Talk.RUNNING && trouble == null && engineWaits -> "Waiting"
         talk == Talk.RUNNING && noticeNow() == null -> "Translating"
+        talk != Talk.RUNNING && nameWanted -> if (trouble == null) "Say \"Nova\"" else "No Nova"
         else -> "Listening"
     }
 
@@ -485,7 +581,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
         val notice = noticeNow()
         val base = notice?.let { captions.under(notice(it)) } ?: Look.BASE
         captions.draw(this, base, asleep = talk == Talk.PAUSED)
-        if (talk == Talk.PAUSED) foot(word("Paused"), "Tap to go on", act = true) else foot(word("Starting"), "Tap to pause")
+        if (talk == Talk.PAUSED) foot("Paused", "Tap to go on", act = true) else foot(word("Starting"), "Tap to pause")
     }
 
     private fun noticeNow(): Notice? = when {
@@ -493,7 +589,7 @@ class NovaLens(private val widths: FontWidths) : Lens {
         trouble != null -> Notice("No translation now.", trouble.orEmpty())
         link != Link.CONNECTED -> noticeOf(link).takeIf { now >= linkLostAt + LINK_LOST_MS }
         captions.empty && engineWaits -> Notice("Waiting for a voice.", "The words come when somebody speaks.")
-        captions.empty && microphoneOpen && now >= voiceAt + NOBODY_MS -> Notice("I hear nobody.", "Go a little closer to the voice.")
+        captions.empty && listening.open && now >= voiceAt + NOBODY_MS -> Notice("I hear nobody.", "Go a little closer to the voice.")
         else -> null
     }
 

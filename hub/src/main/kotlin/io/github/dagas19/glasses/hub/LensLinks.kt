@@ -11,6 +11,9 @@ interface LensLink {
 
     /** Never waits and never calls the hub back. After a [io.github.dagas19.glasses.core.wire.Bye] the link should close. */
     fun send(m: ToGlasses)
+
+    /** A piece of a spoken answer, 16 kHz, one channel. [number] = the id of its `Nova`. Empty = that was all. Never waits. */
+    fun sound(number: Int, pcm: ShortArray) = Unit
 }
 
 /** What a lens connection tells the hub. For one link the calls come one after the other. */

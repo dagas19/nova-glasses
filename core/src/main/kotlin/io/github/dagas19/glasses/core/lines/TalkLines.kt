@@ -11,6 +11,8 @@ import io.github.dagas19.glasses.core.wire.Who
 /**
  * The real [LineBuilder]. The place decides who speaks, the engine's mark helps when two places are equally strong.
  * [Line.src] holds only the words that still wait for their translation.
+ * A sentence in the language to read gets no line: the wearer understands it. Such words inside a sentence of another
+ * language stay, because it needs them.
  */
 class TalkLines : LineBuilder {
     private class Row(val id: Int) {
@@ -72,10 +74,23 @@ class TalkLines : LineBuilder {
     }
 
     override fun take(): List<ToGlasses> {
-        while (waiting.isNotEmpty() && ready(waiting.first())) settle(waiting.removeFirst())
+        while (waiting.isNotEmpty()) {
+            val phrase = waiting.first()
+            val needed = phrase.kind != WordKind.AS_IS || isInside(phrase) ?: break
+            if (needed && !ready(phrase)) break
+            waiting.removeFirst()
+            if (needed) settle(phrase)
+        }
         askAgain()
         showGuesses()
         return messages().also { rows.removeAll { !it.open && wordsEnd - it.to > FIX_WHO_MS } }
+    }
+
+    /** Null while the next words can still tell. */
+    private fun isInside(p: Phrase): Boolean? {
+        if (last?.first?.goesOnIn(p) == true) return true
+        val next = (waiting + guesses).firstOrNull { it !== p && it.mark == p.mark }
+        return if (next == null && p.mayGoOn(wordsEnd)) null else next != null && next.kind != p.kind && p.goesOnIn(next)
     }
 
     private fun translated(w: Word) {
@@ -109,7 +124,9 @@ class TalkLines : LineBuilder {
         val row = rowOf(who, p.from, text.length)
         row.who = who
         row.unnamed = p.takeIf { who == null }
-        row.dst = join(row.dst, text)
+        // The engine may give one word in two pieces: "meet", "ing".
+        val goesOn = last?.let { (before, his) -> his === row && before.kind == WordKind.AS_IS && p.kind == before.kind && before.goesOnIn(p) }
+        row.dst = if (goesOn == true) row.dst + text else join(row.dst, text)
         row.to = maxOf(row.to, p.to)
         last = p to row
     }

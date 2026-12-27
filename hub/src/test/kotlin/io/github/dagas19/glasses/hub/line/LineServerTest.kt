@@ -12,6 +12,7 @@ import io.github.dagas19.glasses.core.wire.Hello
 import io.github.dagas19.glasses.core.wire.Line
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Log
+import io.github.dagas19.glasses.core.wire.Nova
 import io.github.dagas19.glasses.core.wire.Ping
 import io.github.dagas19.glasses.core.wire.Place
 import io.github.dagas19.glasses.core.wire.Pong
@@ -22,10 +23,10 @@ import io.github.dagas19.glasses.core.wire.ToGlasses
 import io.github.dagas19.glasses.core.wire.Welcome
 import io.github.dagas19.glasses.core.wire.WireReader
 import io.github.dagas19.glasses.core.wire.toJson
-import io.github.dagas19.glasses.hub.Hub
 import io.github.dagas19.glasses.hub.LensLinks
 import io.github.dagas19.glasses.hub.fake.FakeCards
 import io.github.dagas19.glasses.hub.fake.FakeTimer
+import io.github.dagas19.glasses.hub.fake.hubWithoutNova
 import io.github.dagas19.glasses.hub.pairing.Pairing
 import io.github.dagas19.glasses.hub.pairing.openPairing
 import io.ktor.server.engine.EmbeddedServer
@@ -36,6 +37,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.After
 import org.junit.AfterClass
@@ -215,6 +217,23 @@ class LineServerTest {
     }
 
     @Test
+    fun `the log shows the loudness and what the glasses say about being worn, and no other text`() {
+        val visitor = linked()
+        visitor.say("""{"t":"log","at":1,"what":"worn","data":{"name":"glasses_take_state","value":"1","type":"Integer","b":"mango"}}""")
+        visitor.say("""{"t":"log","at":2,"what":"mic","data":{"levels":[812,0,30],"sent":240,"name":"mango"}}""")
+        visitor.say("""{"t":"log","at":3,"what":"mic","data":{"levels":[812,"mango"],"value":"mango","sent":1}}""")
+        eventually("the last one") { log.any { "at 3" in it } }
+        assertEquals(
+            listOf(
+                """g1: worn at 1 name="glasses_take_state", value="1", type="Integer"""",
+                "g1: mic at 2 levels=[812, 0, 30], sent=240.0",
+                "g1: mic at 3 sent=1.0",
+            ),
+            log.takeLast(3),
+        )
+    }
+
+    @Test
     fun `the log shows why the app failed, in one row that cannot steer a terminal`() {
         val visitor = linked()
         val text = JsonPrimitive("java.lang.Error\n\tat Ear.kt:7\u001b[2J\u009b2J")
@@ -229,7 +248,11 @@ class LineServerTest {
     fun `in a talk the hub pings every 5 s, and two silent pings are the end`() {
         val visitor = linked()
         eventually("the first ping") { visitor.pings.size == 1 && time.left() == listOf(15_000L) }
-        visitor.say(Listen(true, listOf("tl"), "en", "mic8").toJson())
+        val listen = Listen(true, listOf("tl"), "en", "mic8")
+        visitor.say(listen.copy(captions = false).toJson())
+        eventually("the message") { recorder.messages.size == 1 }
+        assertEquals("listening for the name alone needs no fast pings", listOf(15_000L), time.left())
+        visitor.say(listen.toJson())
         eventually("a ping at once") { visitor.pings.size == 2 && time.left() == listOf(5_000L) }
         time.pass(5_000)
         eventually("a second chance") { visitor.pings.size == 3 && time.left() == listOf(5_000L) }
@@ -304,10 +327,38 @@ class LineServerTest {
     }
 
     @Test
+    fun `an answer is heard after its text, and never more than 2 seconds are on the way`() {
+        val visitor = linked()
+        val link = recorder.links.single()
+        val piece = ShortArray(1_280) { 5 }
+        link.send(Nova(7, "", "", false))
+        repeat(100) { link.sound(7, piece) }
+        eventually("2 seconds of sound") { visitor.sounds.size == 25 && time.left().size == 2 }
+        assertEquals(Nova(7, "", "", false), visitor.next())
+        val first = Frame.read(visitor.sounds.first())!!
+        assertEquals(listOf<Any>(FrameKind.SOUND_PCM, 7, 0L), listOf(first.kind, first.number, first.atMs))
+        assertArrayEquals(piece, first.pcm())
+
+        link.send(Nova(7, "", "Noon.", true))
+        assertEquals(Nova(7, "", "Noon.", true), visitor.next())
+        assertEquals(25, visitor.sounds.size)
+        time.pass(80)
+        eventually("one more piece") { visitor.sounds.size == 26 }
+
+        link.send(Nova(8, "", "", false))
+        link.sound(7, piece)
+        link.sound(8, ShortArray(0))
+        time.pass(80)
+        eventually("the end of the new answer") { Frame.read(visitor.sounds.last())!!.number == 8 }
+        assertEquals(27, visitor.sounds.size)
+        assertEquals(Frame.HEAD, visitor.sounds.last().size)
+    }
+
+    @Test
     fun `glasses that drop come back to the same talk`() {
         val timer = FakeTimer()
         val sessions = Collections.synchronizedList(mutableListOf<FakeTalkSession>())
-        val hub = Hub(FakeCards(), timer) { out -> FakeTalkSession(out).also { sessions += it } }
+        val hub = hubWithoutNova(FakeCards(), timer) { out -> FakeTalkSession(out).also { sessions += it } }
         server.stop(0, 500)
         server = start(hub)
         val glasses = glasses()
@@ -332,6 +383,7 @@ class LineServerTest {
         private val told = LinkedBlockingQueue<ToGlasses>()
         val pings: MutableList<Int> = Collections.synchronizedList(mutableListOf())
         val lines: MutableList<Line> = Collections.synchronizedList(mutableListOf())
+        val sounds: MutableList<ByteArray> = Collections.synchronizedList(mutableListOf())
 
         @Volatile
         private var over = false
@@ -357,6 +409,10 @@ class LineServerTest {
                 is Line -> lines += m
                 else -> told += m
             }
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            sounds += bytes.toByteArray()
         }
 
         /** It never answers a close, so the hub has to cut the connection by itself. Only writing shows that. */

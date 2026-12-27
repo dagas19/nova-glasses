@@ -15,6 +15,7 @@ import io.github.dagas19.glasses.core.wire.State
 import io.github.dagas19.glasses.core.wire.ToHub
 import io.github.dagas19.glasses.core.wire.Welcome
 import io.github.dagas19.glasses.core.wire.WireReader
+import okio.ByteString.Companion.toByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -98,6 +99,21 @@ class PinnedHubLineTest {
         examples.forEach(socket::send)
         assertTrue(examples.size >= 10)
         examples.forEach { assertEquals(Message(WireReader.toGlasses(it)!!), next()) }
+    }
+
+    @Test
+    fun `a spoken answer comes through, and a broken piece of it is skipped`() {
+        val hub = hub()
+        line(hub.port)
+        expectLinked()
+        val socket = hub.nextSocket()
+        socket.send(byteArrayOf(1, 0, 3).toByteString())
+        socket.send(Frame.sound(7, 0, shortArrayOf(5, -5)).toBytes().toByteString())
+        socket.send(Frame.sound(7, 0, ShortArray(0)).toBytes().toByteString())
+        val (first, end) = List(2) { next() as HubEvent.Sound }
+        assertEquals(listOf(7, 7), listOf(first.number, end.number))
+        assertEquals(listOf<Short>(5, -5), first.pcm.toList())
+        assertTrue(end.pcm.isEmpty())
     }
 
     @Test

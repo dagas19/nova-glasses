@@ -7,7 +7,7 @@ private const val BODY_STEP = 41f
 private const val LIST_STEP = 54f
 
 private const val ROWS_ON_HOME = 3
-private const val ROWS_A_PAGE = 5
+private const val ROWS_A_PAGE = 4
 private const val CLOCK_ROOM = 96f
 
 /** What is wrong, and what to do about it. */
@@ -53,7 +53,32 @@ internal fun Page.threeMoves() {
     }
 }
 
-internal fun Page.home(time: String, charge: Charge?, sent: SentText?) {
+/** On top of every screen but Home, which shows the same three things beside its big clock. */
+internal fun Page.top(time: String, outside: Int?, charge: Charge?) {
+    if (time.isNotEmpty()) text(Look.LEFT, Look.TOP, Look.STATUS, time, Look.REST)
+    outside?.let {
+        val half = widths.width(degrees(it), Look.STATUS) / 2
+        text((Look.LEFT + Look.RIGHT) / 2 - half, Look.TOP, Look.STATUS, degrees(it), Look.REST)
+    }
+    charge?.let { battery(it, Look.TOP, Look.STATUS) }
+}
+
+private fun degrees(outside: Int) = "$outside°"
+
+/** Ends at the right edge. A flash before it = it is charging. */
+private fun Page.battery(charge: Charge, y: Float, size: Float) {
+    val words = "${charge.percent} %"
+    textTo(Look.RIGHT, y, size, words, Look.REST)
+    if (!charge.charging) return
+    val x = Look.RIGHT - widths.width(words, size) - 0.8f * size
+    stroke(
+        x + 0.3f * size to y - 0.76f * size, x to y - 0.32f * size,
+        x + 0.36f * size to y - 0.42f * size, x + 0.06f * size to y,
+        width = 3f,
+    )
+}
+
+internal fun Page.home(time: String, outside: Int?, charge: Charge?, sent: SentText?) {
     var y = Look.BASE
     if (sent != null) {
         val rows = widths.firstRows(sent)
@@ -61,7 +86,8 @@ internal fun Page.home(time: String, charge: Charge?, sent: SentText?) {
         y -= BODY_STEP * rows.lastIndex + 56
     }
     if (time.isNotEmpty()) text(Look.LEFT, y, Look.BIG, time)
-    charge?.let { textTo(Look.RIGHT, y, Look.BODY, if (it.charging) "Charging" else "${it.percent} %", Look.REST) }
+    outside?.let { textTo(Look.RIGHT, y - BODY_STEP, Look.BODY, degrees(it), Look.REST) }
+    charge?.let { battery(it, y, Look.BODY) }
 }
 
 /** The title and the text run together, and "…" says that there is more. */
@@ -80,7 +106,8 @@ internal fun Page.sentText(sent: SentText, page: Int) {
     val rows = widths.pagesOf(sent).getOrElse(page) { emptyList() }
     rows(rows, Look.BASE, Look.SAY, SAY_STEP)
     val y = Look.BASE - SAY_STEP * rows.lastIndex - 54
-    text(Look.LEFT, y, Look.BODY, widths.fit(sent.title.ifEmpty { "Text" }, Look.BODY, Look.ROOM - CLOCK_ROOM), Look.REST)
+    val room = if (sent.came.isEmpty()) Look.ROOM else Look.ROOM - CLOCK_ROOM
+    text(Look.LEFT, y, Look.BODY, widths.fit(sent.title.ifEmpty { "Text" }, Look.BODY, room), Look.REST)
     if (sent.came.isNotEmpty()) textTo(Look.RIGHT, y, Look.SMALL, sent.came, Look.REST)
 }
 

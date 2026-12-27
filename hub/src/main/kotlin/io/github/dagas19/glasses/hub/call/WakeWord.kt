@@ -4,7 +4,8 @@ sealed interface Heard {
     /** The wearer is talking to Nova and is not finished. [soFar] is empty after the name alone. */
     data class Calling(val soFar: String) : Heard
 
-    data class Request(val text: String) : Heard
+    /** [named] false = it only counts because it came soon after an answer. */
+    data class Request(val text: String, val named: Boolean = true) : Heard
 }
 
 /**
@@ -14,6 +15,7 @@ sealed interface Heard {
 class WakeWord {
     /** A sentence that begins in this time is a request without the name. */
     private var open = LongRange.EMPTY
+    private var openedByName = false
     private var began: Long? = null
 
     /**
@@ -30,13 +32,16 @@ class WakeWord {
         val request = text.substring(name?.range?.last?.plus(1) ?: 0).dropWhile { !it.isLetterOrDigit() }.trimEnd()
         if (!finished) return Heard.Calling(request)
 
+        val named = name != null || openedByName
         open = if (request.isEmpty()) atMs..atMs + OPEN_MS else LongRange.EMPTY
-        return if (request.isEmpty()) Heard.Calling("") else Heard.Request(request)
+        openedByName = request.isEmpty()
+        return if (request.isEmpty()) Heard.Calling("") else Heard.Request(request, named)
     }
 
     /** An answer was shown and spoken to its end. What began before that may be the answer's own sound. */
     fun answered(atMs: Long) {
         open = atMs..atMs + OPEN_MS
+        openedByName = false
     }
 
     companion object {

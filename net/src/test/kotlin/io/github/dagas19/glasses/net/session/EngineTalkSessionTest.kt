@@ -7,6 +7,7 @@ import io.github.dagas19.glasses.core.speech.EngineEvent
 import io.github.dagas19.glasses.core.speech.EngineSetup
 import io.github.dagas19.glasses.core.speech.Word
 import io.github.dagas19.glasses.core.speech.WordKind
+import io.github.dagas19.glasses.core.wire.Hears
 import io.github.dagas19.glasses.core.wire.Line
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Place
@@ -75,6 +76,101 @@ class EngineTalkSessionTest {
     }
 
     @Test
+    fun `without captions the words are heard but give no lines, and captions go on with the same stream`() {
+        val engine = FakeEngine(listOf(SavedAnswer(40, word("Nova")), SavedAnswer(80, word("isa"))))
+        val heard = mutableListOf<EngineEvent.Words>()
+        val session = EngineTalkSession(engine, lines, worker, worker, told::add, heard::add)
+        session.listen(on.copy(captions = false))
+        session.hears(40)
+        assertEquals(listOf(word("Nova")), heard)
+        assertTrue(lines.words.isEmpty())
+        assertEquals(0, lines.talks)
+
+        session.listen(on)
+        session.hears(80)
+        assertEquals(2, heard.size)
+        assertEquals(1, lines.words.size)
+        assertEquals(1, lines.talks)
+        assertFalse(engine.streams.single().closed)
+    }
+
+    @Test
+    fun `after the captions are switched off the last words still give a line`() {
+        val engine = FakeEngine(listOf(SavedAnswer(80, word("dalawa"))), rest = word("isa"))
+        val session = session(engine)
+        session.listen(on)
+        session.hears(40)
+        session.listen(on.copy(captions = false))
+        worker.forward(500)
+        session.hears(80)
+        assertEquals(1, engine.streams.single().finishes)
+        assertEquals(listOf("isa"), lines.words.flatMap { it.words }.map { it.text })
+    }
+
+    @Test
+    fun `what was said before the captions started gives no line, also when its translation comes late`() {
+        fun said(text: String, toMs: Long?, kind: WordKind) = Word(text, toMs?.minus(40), toMs, "1", true, kind, "tl")
+        val late = EngineEvent.Words(
+            listOf(
+                said("Nova, translate.", 900, WordKind.ORIGINAL),
+                said("Nova, translate.", null, WordKind.TRANSLATION),
+                said("Oo", 1_200, WordKind.ORIGINAL),
+                said("Yes", null, WordKind.TRANSLATION),
+            ),
+        )
+        val session = session(FakeEngine(listOf(SavedAnswer(1_300, late))))
+        session.listen(on.copy(captions = false))
+        session.hears(1_000)
+        session.listen(on)
+        session.hears(1_300)
+        assertEquals(listOf("Oo", "Yes"), lines.words.flatMap { it.words }.map { it.text })
+    }
+
+    @Test
+    fun `the last words are not waited for longer than 3 s`() {
+        val engine = FakeEngine(listOf(SavedAnswer(80, word("isa")), SavedAnswer(120, word("dalawa"))))
+        val session = session(engine)
+        session.listen(on)
+        session.speaks(1)
+        session.speaks(2)
+        session.listen(on.copy(captions = false))
+        session.hears(80)
+        worker.forward(3_000)
+        session.hears(120)
+        assertEquals(listOf("isa"), lines.words.flatMap { it.words }.map { it.text })
+    }
+
+    @Test
+    fun `words are told as a sign of life, at most every 5 s, and at once after a trouble`() {
+        val engine = FakeEngine(listOf(SavedAnswer(40, word("Oo")), SavedAnswer(80, word("Oo")), SavedAnswer(120, word("Oo"))))
+        val session = session(engine)
+        session.listen(on)
+        session.hears(40)
+        session.hears(80)
+        assertEquals(1, told.count { it == Hears })
+        worker.forward(5_000)
+        session.hears(120)
+        assertEquals(2, told.count { it == Hears })
+
+        worker.forward(120_000)
+        session.listen(on.copy(captions = false))
+        session.hears(40)
+        assertEquals(listOf(Trouble("engine_quiet", "Nobody has spoken for 2 minutes. Translation goes on when somebody speaks."), Hears), told.takeLast(2))
+    }
+
+    @Test
+    fun `a trouble that lasts is told again when the captions start`() {
+        val engine = FakeEngine(listOf(SavedAnswer(0, EngineEvent.Failed(EngineTrouble.BUSY, retry = true))))
+        val session = session(engine)
+        session.listen(on.copy(captions = false))
+        session.hears()
+        worker.forward(500)
+        session.listen(on)
+        session.hears()
+        assertEquals(List(2) { "engine_busy" }, troubles())
+    }
+
+    @Test
     fun `another language to read opens a new stream, no language is told`() {
         val engine = FakeEngine(emptyList())
         val session = session(engine)
@@ -118,7 +214,7 @@ class EngineTalkSessionTest {
 
         assertEquals(listOf("Oo"), lines.words.single().words.map { it.text })
         assertEquals(2, lines.places.single().now)
-        assertEquals(listOf<ToGlasses>(line), told)
+        assertEquals(listOf(Hears, line), told)
     }
 
     @Test
@@ -177,6 +273,30 @@ class EngineTalkSessionTest {
         worker.forward(200)
         session.isQuiet(at = 7_900, ms = 400)
         assertEquals(3, engine.streams.single().finishes)
+    }
+
+    @Test
+    fun `in steady noise the open words are finished when nothing new is heard, inside the floor a little later`() {
+        fun open(text: String) = EngineEvent.Words(listOf(Word(text, 0, 40, "1", false, WordKind.ORIGINAL, "tl")))
+        val engine = FakeEngine(listOf(SavedAnswer(0, open("Oo")), SavedAnswer(40, open("Oo na")), SavedAnswer(80, open("Oo na")), SavedAnswer(120, open("isa"))))
+        val session = session(engine)
+        session.listen(on)
+        session.hears(0)
+        worker.forward(500)
+        session.hears(40)
+        worker.forward(700)
+        session.hears(80)
+        assertEquals(0, engine.streams.single().finishes)
+        worker.forward(100)
+        assertEquals(1, engine.streams.single().finishes)
+
+        session.hears(120)
+        worker.forward(1_999)
+        assertEquals(1, engine.streams.single().finishes)
+        worker.forward(1)
+        assertEquals(2, engine.streams.single().finishes)
+        worker.forward(60_000)
+        assertEquals(2, engine.streams.single().finishes)
     }
 
     @Test
@@ -313,6 +433,6 @@ class EngineTalkSessionTest {
 
         assertEquals(talk.count { it.event is EngineEvent.Words }, lines.words.size)
         assertEquals(3, lines.words.flatMap { it.words }.map { it.mark }.toSet().size)
-        assertTrue(told.isEmpty())
+        assertTrue(told.all { it == Hears })
     }
 }

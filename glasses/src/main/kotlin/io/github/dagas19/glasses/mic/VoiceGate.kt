@@ -9,10 +9,10 @@ import kotlin.math.log10
 class VoiceGate {
     private var floor: Double? = null
 
-    fun hasVoice(piece: ShortArray): Boolean {
+    fun hasVoice(piece: FloatArray): Boolean {
         val square = piece.sumOf { it.toDouble() * it } / piece.size
         if (square == 0.0) return false
-        val level = (10 * log10(square)).coerceAtLeast(0.0)
+        val level = (10 * log10(square)).coerceAtLeast(LOWEST_DB)
         // Speech has gaps, so the quietest moments show the room. The slow rise follows a room that gets louder.
         val room = minOf(level, (floor ?: level) + RISE_DB)
         floor = room
@@ -21,6 +21,9 @@ class VoiceGate {
 
     private companion object {
         const val ABOVE_DB = 6.0
+
+        /** Below the noise of the microphones themselves. */
+        const val LOWEST_DB = -12.0
 
         /** Half a decibel in a second. */
         const val RISE_DB = 0.02

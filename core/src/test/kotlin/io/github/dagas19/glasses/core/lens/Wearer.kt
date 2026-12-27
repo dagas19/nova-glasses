@@ -5,14 +5,18 @@ import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Card
 import io.github.dagas19.glasses.core.wire.Line
+import io.github.dagas19.glasses.core.wire.Listen
+import io.github.dagas19.glasses.core.wire.Nova
 import io.github.dagas19.glasses.core.wire.Person
 import io.github.dagas19.glasses.core.wire.Place
 import io.github.dagas19.glasses.core.wire.Put
 import io.github.dagas19.glasses.core.wire.ToGlasses
 import io.github.dagas19.glasses.core.wire.ToHub
+import io.github.dagas19.glasses.core.wire.Weather
 import io.github.dagas19.glasses.core.wire.Who
 
 val welcomed = mapOf("welcomed" to "yes")
+val withoutNova = welcomed + ("nova" to "off")
 
 /** Glasses without glasses: carries out what the lens wants, with a display, a microphone and a clock of its own. */
 class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED) {
@@ -20,6 +24,7 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
     val sent = mutableListOf<ToHub>()
     val saves = mutableListOf<LensEffect.Save>()
     val brightness = mutableListOf<Float>()
+    val stopped = mutableListOf<Int>()
 
     /** Every picture that was drawn, and when. */
     val scenes = mutableListOf<Pair<Long, Scene>>()
@@ -43,12 +48,17 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
     /** Only the home screen has a big clock. */
     val atHome get() = scene.texts.any { it.text == "10:24" && it.size == Look.BIG }
 
+    /** As dark as it can still be read. */
+    val dim get() = displayOn && brightness.last() == 1f / 15
+    val listens get() = sent.filterIsInstance<Listen>()
+
     init {
         tell(LensEvent.Started(saved, now))
         tell(LensEvent.Display(true, now))
         link(link)
         tell(LensEvent.TimeOfDay("10:24", now))
         tell(LensEvent.Battery(64, 34f, false, now))
+        hub(Weather(24))
     }
 
     fun tell(e: LensEvent) {
@@ -59,9 +69,13 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
                 is LensEffect.Save -> saves += effect
                 is LensEffect.Brightness -> brightness += effect.level
                 is LensEffect.TickAt -> tickAt = effect.atMs
-                is LensEffect.Display -> {
-                    displayOn = effect.on
-                    answers += LensEvent.Display(effect.on, now)
+                is LensEffect.LightUp -> {
+                    displayOn = true
+                    answers += LensEvent.Display(true, now)
+                }
+                is LensEffect.StopSpeaking -> {
+                    stopped += effect.id
+                    answers += LensEvent.Speaking(effect.id, false, now)
                 }
                 is LensEffect.Microphone -> {
                     if (effect.open) microphoneOpened++
@@ -87,6 +101,16 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
     }
 
     fun does(vararg moves: Move) = moves.forEach { tell(LensEvent.Moved(it, now)) }
+
+    /** The system does it: the button, a fold, or the glasses taken off. */
+    fun display(on: Boolean) {
+        displayOn = on
+        tell(LensEvent.Display(on, now))
+    }
+
+    fun nova(id: Int, say: String, done: Boolean = false, ask: String = "What time is it in Tokyo?") = hub(Nova(id, ask, say, done))
+
+    fun speaking(id: Int, on: Boolean) = tell(LensEvent.Speaking(id, on, now))
 
     fun hub(m: ToGlasses) = tell(LensEvent.FromHub(HubEvent.Message(m), now))
 
@@ -116,4 +140,5 @@ class Wearer(saved: Map<String, String> = welcomed, link: Link = Link.CONNECTED)
 fun Scene.has(words: String) = texts.any { words in it.text }
 
 /** The wave is the only line with so many points. */
-val Scene.waves get() = strokes.any { it.points.size > 20 }
+val Scene.wave get() = strokes.find { it.points.size > 20 }
+val Scene.waves get() = wave != null

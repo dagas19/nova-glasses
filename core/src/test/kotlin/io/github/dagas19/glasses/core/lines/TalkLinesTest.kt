@@ -197,14 +197,27 @@ class TalkLinesTest {
     }
 
     @Test
-    fun `words that need no translation have an empty src`() {
-        from(1, 0, 1000)
-        from(2, 1000, 1700)
+    fun `a sentence in the language to read gets no line`() {
         hear(original("That is fine.", 0, "1", final = false, kind = WordKind.AS_IS))
-        assertTrue(out.none { it is Line })
-        hear(original("That is fine. No, wait.", 0, "1", kind = WordKind.AS_IS), original("Why is that?", 1000, "1", kind = WordKind.AS_IS))
-        assertEquals(listOf("That is fine. No, wait." to 1, "Why is that?" to 2), last.map { it.dst to it.who })
-        assertTrue(out.filterIsInstance<Line>().all { it.src.isEmpty() })
+        hear(original("That is fine. No, wait.", 0, "1", kind = WordKind.AS_IS), original("Why is that", 1000, "2", kind = WordKind.AS_IS))
+        hear(original("isa dalawa.", 3000, "2"), translation("One.", "2"))
+        hear(original("Fine.", 3400, "2", kind = WordKind.AS_IS))
+        phrase("Two.", 5000, "1")
+        assertEquals(listOf("One.", "Two."), last.map { it.dst })
+    }
+
+    @Test
+    fun `its words inside a sentence of another language stay`() {
+        phrase("I go to the", 0, "1")
+        listOf(" meet", "ing", " room").forEachIndexed { i, piece ->
+            hear(listOf(Word(piece, 600L + i * 60, 650L + i * 60, "1", true, WordKind.AS_IS, "en")))
+        }
+        phrase("tomorrow.", 800, "1")
+        hear(original("Meeting", 5000, "1", kind = WordKind.AS_IS))
+        assertEquals(listOf("I go to the meeting room tomorrow."), last.map { it.dst })
+        hear(original("isa dalawa tatlo apat lima anim", 5200, "1", final = false))
+        phrase("is at nine.", 5200, "1")
+        assertEquals(listOf("I go to the meeting room tomorrow.", "Meeting is at nine."), last.map { it.dst })
     }
 
     @Test

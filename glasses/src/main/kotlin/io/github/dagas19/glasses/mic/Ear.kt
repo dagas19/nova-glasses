@@ -12,7 +12,10 @@ interface EarOut : SoundOut {
     /** [trouble] = the sentence for the wearer when it closed by itself. */
     fun microphone(open: Boolean, trouble: String?)
 
-    /** Which way works, and why the ones before did not. */
+    /** Sound goes to the hub from now on, or it stopped because nobody speaks. */
+    fun sending(on: Boolean)
+
+    /** Which way works, why the ones before did not, and how loud it is. */
     fun log(data: JsonObject)
 }
 
@@ -32,6 +35,10 @@ class Ear(
     }
 
     private var session: Session? = null
+
+    /** False = "Nova" may be said after hours without a voice. */
+    @Volatile
+    var closeWhenQuiet = true
 
     fun open() {
         if (session?.wanted == true) return
@@ -68,8 +75,10 @@ class Ear(
                 continue
             }
             recorder.use {
-                if (!told) out.microphone(open = true, trouble = null)
-                told = true
+                if (session.wanted && !told) {
+                    out.microphone(open = true, trouble = null)
+                    told = true
+                }
                 val first = waitForSound(it, way, session)
                 if (first != null) {
                     out.log(buildJsonObject {
@@ -101,16 +110,29 @@ class Ear(
 
     private fun read(recorder: Recorder, way: MicWay, first: Long, session: Session): String? {
         val path = SoundPath(way, first, out)
-        path.piece(recorder.piece, first)
+        val levels = Levels(way.channels, first)
+        var sending = false
+        fun take(atMs: Long) {
+            val before = path.sent
+            path.piece(recorder.piece, atMs)
+            val sends = path.sent > before
+            if (sends != sending) out.sending(sends)
+            sending = sends
+            levels.piece(recorder.piece, path.sent, atMs)?.let(out::log)
+        }
+        take(first)
         var lastPiece = clock()
+        // The quiet before a translation began does not count.
+        var quietBefore = 0L
         while (session.wanted) {
             val atMs = recorder.next()
             if (atMs != null) {
-                path.piece(recorder.piece, atMs)
+                take(atMs)
                 if (hasSound(recorder.piece, way) || !recorder.silenced()) lastPiece = clock()
             }
             if (clock() - lastPiece > DEAD_MS) return STOPPED
-            if (path.quietMs >= CLOSE_AFTER_MS) return QUIET
+            quietBefore = if (closeWhenQuiet) minOf(quietBefore, path.quietMs) else path.quietMs
+            if (path.quietMs - quietBefore >= CLOSE_AFTER_MS) return QUIET
         }
         return null
     }

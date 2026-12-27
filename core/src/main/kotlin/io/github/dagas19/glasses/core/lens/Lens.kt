@@ -30,11 +30,17 @@ sealed interface LensEvent {
     /** The microphone is open or closed now. [trouble] = why it could not open. */
     data class Microphone(val open: Boolean, val trouble: String?, override val atMs: Long) : LensEvent
 
-    /** The system or an effect switched the display. */
+    /** The system switched the display, or [LensEffect.LightUp] did. */
     data class Display(val on: Boolean, override val atMs: Long) : LensEvent
 
     /** [percent] = charge left, [temp] in degrees Celsius. */
     data class Battery(val percent: Int, val temp: Float, val charging: Boolean, override val atMs: Long) : LensEvent
+
+    /** The glasses are on the head and open. */
+    data class Worn(val on: Boolean, override val atMs: Long) : LensEvent
+
+    /** The answer [id] of Nova begins to be heard, or ends: played to the end or stopped. */
+    data class Speaking(val id: Int, val on: Boolean, override val atMs: Long) : LensEvent
 
     /** The time of day as the wearer reads it, like "09:14". */
     data class TimeOfDay(val text: String, override val atMs: Long) : LensEvent
@@ -49,7 +55,11 @@ sealed interface LensEffect {
 
     data class Microphone(val open: Boolean) : LensEffect
 
-    data class Display(val on: Boolean) : LensEffect
+    /** Switch a dark display on. Nothing here switches it off. */
+    data object LightUp : LensEffect
+
+    /** Nobody wants to hear the answer [id] any more. Comes back as [LensEvent.Speaking] when it was heard. */
+    data class StopSpeaking(val id: Int) : LensEffect
 
     /** [level] from 0 to 1. */
     data class Brightness(val level: Float) : LensEffect

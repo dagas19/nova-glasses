@@ -75,7 +75,7 @@ class SonioxEngineTest {
         assertEquals("Bearer $KEY", first.authorization)
         val expected = """
             {"model":"stt-rt-v6","audio_format":"pcm_s16le","sample_rate":16000,"num_channels":1,
-            "language_hints":["tl","en"],"enable_language_identification":true,"enable_speaker_diarization":true,
+            "language_hints":["tl","en"],"context":{"terms":["Nova"]},"enable_language_identification":true,"enable_speaker_diarization":true,
             "enable_endpoint_detection":false,"enable_reconnect":true,
             "translation":{"type":"one_way","target_language":"en"}}
         """

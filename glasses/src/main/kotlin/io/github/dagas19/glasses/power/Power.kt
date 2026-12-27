@@ -6,8 +6,8 @@ enum class LockKind { WIFI, WAKE }
 
 /** Who holds a lock, and for how long at most. */
 enum class Hold(val kind: LockKind, val limitMs: Long) {
-    /** Keeps the radio quick while somebody reads captions. Longer than the battery lasts with them. */
-    CAPTIONS(LockKind.WIFI, 3 * 3_600_000L),
+    /** Keeps the radio quick while sound goes to the hub. Longer than the battery lasts with it. */
+    SOUND(LockKind.WIFI, 3 * 3_600_000L),
 
     /** Lights a dark display. After that the open screen keeps it on by itself. */
     LIGHT_UP(LockKind.WAKE, 3_000),

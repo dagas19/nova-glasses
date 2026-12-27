@@ -8,16 +8,17 @@ import io.github.dagas19.glasses.core.speech.SpeechEngine
 /** An answer that comes as soon as the sound has reached [atMs]. */
 data class SavedAnswer(val atMs: Long, val event: EngineEvent)
 
-/** Plays saved answers, in every stream from the start, and remembers what it was asked. */
-class FakeEngine(private val answers: List<SavedAnswer>) : SpeechEngine {
+/** Plays saved answers, in every stream from the start, and remembers what it was asked. [rest] = the words that a finish brings out. */
+class FakeEngine(private val answers: List<SavedAnswer>, private val rest: EngineEvent.Words? = null) : SpeechEngine {
     val streams = mutableListOf<Stream>()
 
     override fun open(setup: EngineSetup, out: (EngineEvent) -> Unit): Stream =
-        Stream(setup, answers, out).also { streams += it }
+        Stream(setup, answers, rest, out).also { streams += it }
 
     class Stream(
         val setup: EngineSetup,
         answers: List<SavedAnswer>,
+        private val rest: EngineEvent.Words?,
         private val out: (EngineEvent) -> Unit,
     ) : EngineStream {
         private val waiting = ArrayDeque(answers.sortedBy { it.atMs })
@@ -38,6 +39,7 @@ class FakeEngine(private val answers: List<SavedAnswer>) : SpeechEngine {
         override fun finishNow() {
             check(!closed) { "finishNow after close" }
             finishes++
+            rest?.let(out)
             out(EngineEvent.Finished)
         }
 

@@ -46,8 +46,8 @@ class WakeWordTest {
     @Test
     fun `all that follows the name is the request`() {
         assertEquals(
-            Request("What time is it in Vilnius? And in Oslo?"),
-            finished("Nova. What time is it in Vilnius? And in Oslo?"),
+            Request("What time is it in Tokyo? And in Oslo?"),
+            finished("Nova. What time is it in Tokyo? And in Oslo?"),
         )
     }
 
@@ -84,7 +84,7 @@ class WakeWordTest {
     @Test
     fun `for 8 seconds after an answer one sentence needs no name`() {
         wake.answered(10_000)
-        assertEquals(Request("And in Oslo?"), finished("And in Oslo?", 18_000))
+        assertEquals(Request("And in Oslo?", named = false), finished("And in Oslo?", 18_000))
         assertNull(finished("Thanks.", 18_100))
 
         wake.answered(20_000)
@@ -96,7 +96,7 @@ class WakeWordTest {
         unfinished("It is", 9_500)
         wake.answered(10_000)
         assertNull(finished("It is noon.", 10_400))
-        assertEquals(Request("And in Oslo?"), finished("And in Oslo?", 11_000))
+        assertEquals(Request("And in Oslo?", named = false), finished("And in Oslo?", 11_000))
     }
 
     @Test

@@ -14,12 +14,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
+import io.github.dagas19.glasses.core.wire.Frame as WireFrame
 
 /** One pair of real glasses that is allowed in. */
 internal class GlassesLink(
     override val id: String,
     private val session: WebSocketSession,
-    private val wait: suspend (ms: Long) -> Unit,
+    private val time: LineTime,
 ) : LensLink {
     override val local = false
 
@@ -28,6 +29,8 @@ internal class GlassesLink(
 
     private val outbox = Outbox()
     private val news = Channel<Unit>(Channel.CONFLATED)
+    private val moreSound = Channel<Unit>(Channel.CONFLATED)
+    private val dueSound = Channel<WireFrame>(Channel.UNLIMITED)
     private val pace = MutableStateFlow(Pace.LIT)
     private var display = true
     private var listening = false
@@ -39,6 +42,11 @@ internal class GlassesLink(
         outbox.add(m)
         news.trySend(Unit)
         if (m is Bye) leaving.complete(Unit)
+    }
+
+    override fun sound(number: Int, pcm: ShortArray) {
+        outbox.add(WireFrame.sound(number, 0, pcm))
+        moreSound.trySend(Unit)
     }
 
     fun heard() {
@@ -64,10 +72,30 @@ internal class GlassesLink(
     suspend fun write() {
         for (new in news) {
             while (true) {
-                val m = outbox.next() ?: break
-                session.send(Frame.Text(m.toJson()))
+                val m = outbox.next()
+                val sound = if (m == null) dueSound.tryReceive().getOrNull() ?: break else null
+                when {
+                    m != null -> session.send(Frame.Text(m.toJson()))
+                    sound != null && outbox.wants(sound) -> session.send(Frame.Binary(true, sound.toBytes()))
+                }
                 session.flush()
                 if (m is Bye) return session.close()
+            }
+        }
+    }
+
+    /** Lets sound go only [AHEAD_MS] before it is played: what is on its way stands before every later text. */
+    suspend fun speak() {
+        var playedAt = 0L
+        for (more in moreSound) {
+            while (true) {
+                val sound = outbox.nextSound() ?: break
+                val now = time.now()
+                playedAt = maxOf(playedAt, now) + sound.data.size / BYTES_PER_MS
+                val early = playedAt - now - AHEAD_MS
+                if (early > 0) time.wait(early)
+                dueSound.trySend(sound)
+                news.trySend(Unit)
             }
         }
     }
@@ -81,7 +109,7 @@ internal class GlassesLink(
             while (silent < pace.mostSilent) {
                 heard = false
                 send(Ping(++number))
-                wait(pace.ms)
+                time.wait(pace.ms)
                 silent = if (heard) 0 else silent + 1
             }
             emit(Unit)
@@ -94,5 +122,10 @@ internal class GlassesLink(
         TALK(5_000, 2),
         LIT(15_000, 1),
         REST(60_000, 1),
+    }
+
+    companion object {
+        const val AHEAD_MS = 2_000L
+        private const val BYTES_PER_MS = 32
     }
 }

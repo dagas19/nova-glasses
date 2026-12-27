@@ -26,7 +26,10 @@ data class Hello(
     val last: Int? = null,
 ) : ToHub
 
-/** With [on] false the rest may be missing. */
+/**
+ * With [on] false the rest may be missing. [captions] false = only "Nova" is listened for, and no lines come back.
+ * [nova] false = nobody listens for the name.
+ */
 @Serializable
 @SerialName("listen")
 data class Listen(
@@ -34,6 +37,8 @@ data class Listen(
     val from: List<String> = emptyList(),
     val to: String? = null,
     val mic: String? = null,
+    val captions: Boolean = true,
+    val nova: Boolean = true,
 ) : ToHub
 
 /**
@@ -54,6 +59,7 @@ data class Quiet(val at: Long, val ms: Int) : ToHub
 @SerialName("state")
 data class State(val display: Boolean, val battery: Int, val temp: Float, val charging: Boolean) : ToHub
 
+/** For the spoken answer "nova-<id>" [how] is "spoken" when it was played to its end, and "stopped" when the wearer ended it. */
 @Serializable
 @SerialName("got")
 data class Got(val id: String, val how: String, val at: Long) : ToHub

@@ -10,6 +10,7 @@ import io.github.dagas19.glasses.core.lens.Move
 import io.github.dagas19.glasses.core.lens.Scene
 import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.link.Link
+import io.github.dagas19.glasses.core.wire.Got
 import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Log
 import io.github.dagas19.glasses.core.wire.Place
@@ -28,6 +29,7 @@ class ShellTest {
     private val later = FakeLater(clock)
     private val lens = FakeLens()
     private val body = FakeBody()
+    private val speaker = FakeSpeaker()
     private var locksHeld = 0
     private val power = Power(later, clock) {
         object : SystemLock {
@@ -46,7 +48,7 @@ class ShellTest {
     private fun shell(paired: Boolean): Shell {
         lateinit var made: Shell
         val log = PowerLog(power, clock, { Counters(100_000, 0, 0) }) { made.log("power", it) }
-        made = Shell(lens, body, power, log, later, clock) { out ->
+        made = Shell(lens, body, speaker, power, log, later, clock) { out ->
             line = FakeLine(out)
             if (paired) line else null
         }
@@ -80,19 +82,92 @@ class ShellTest {
     fun `every effect is carried out`() {
         val message = Listen(on = true, from = listOf("tl"), to = "en")
         effect(
-            LensEffect.Send(message), LensEffect.Display(false), LensEffect.Brightness(0.4f),
+            LensEffect.Send(message), LensEffect.LightUp, LensEffect.Brightness(0.4f),
             LensEffect.Save("size", "28"), LensEffect.Microphone(true),
         )
         assertEquals(listOf(message), line.sent)
-        assertEquals(listOf("display false", "brightness 0.4", "save size=28", "wifi"), body.calls)
+        assertEquals(listOf("close when quiet true", "light up", "brightness 0.4", "save size=28", "wifi"), body.calls)
         assertTrue(body.microphoneWanted)
 
         effect(LensEffect.Microphone(false))
         assertFalse(body.microphoneWanted)
     }
 
+    private fun sound(number: Int, size: Int) = line.receive(HubEvent.Sound(number, ShortArray(size)))
+
+    private fun spoken() = line.sent.filterIsInstance<Got>().map { it.id to it.how }
+
+    private fun speaking() = lens.events.filterIsInstance<LensEvent.Speaking>().map { it.id to it.on }
+
     @Test
-    fun `a tick comes at its time, and a new one takes the place of the old one`() {
+    fun `an answer is played from its first piece, and its end is told once`() {
+        sound(7, 640)
+        sound(7, 320)
+        sound(7, 0)
+        assertEquals(listOf(7 to 640, 7 to 320, 7 to 0), speaker.pieces)
+        assertTrue(shell.ownVoice.covers(clock.now))
+        assertTrue("not before it was heard", spoken().isEmpty())
+
+        repeat(2) { shell.played(7) }
+        assertEquals(listOf("nova-7" to "spoken"), spoken())
+        assertEquals(listOf(7 to true, 7 to false), speaking())
+        assertFalse(shell.ownVoice.covers(clock.now + 300))
+    }
+
+    @Test
+    fun `the end of an answer without any sound is told too`() {
+        sound(1_798_000_000, 0)
+        shell.played(1_798_000_000)
+        assertEquals(listOf("nova-1798000000" to "spoken"), spoken())
+    }
+
+    @Test
+    fun `a stopped answer is told once, and its late pieces are not played`() {
+        sound(7, 640)
+        effect(LensEffect.StopSpeaking(7))
+        sound(7, 640)
+        shell.played(7)
+        effect(LensEffect.StopSpeaking(7))
+        assertEquals(1, speaker.pieces.size)
+        assertEquals(1, speaker.stops)
+        assertEquals(listOf("nova-7" to "stopped"), spoken())
+    }
+
+    @Test
+    fun `an answer that is closed before its sound comes stays silent`() {
+        effect(LensEffect.StopSpeaking(7))
+        sound(7, 640)
+        assertTrue(speaker.pieces.isEmpty())
+        assertEquals(listOf("nova-7" to "stopped"), spoken())
+    }
+
+    @Test
+    fun `when the line is lost an answer ends with what is there`() {
+        line.receive(HubEvent.LinkChanged(Link.CONNECTED))
+        sound(7, 640)
+        line.receive(HubEvent.LinkChanged(Link.SEARCHING))
+        assertEquals(listOf(7 to 640, 7 to 0), speaker.pieces)
+        shell.played(7)
+        assertEquals(listOf("nova-7" to "spoken"), spoken())
+        assertFalse(shell.ownVoice.covers(clock.now + 300))
+
+        line.receive(HubEvent.LinkChanged(Link.CONNECTED))
+        line.receive(HubEvent.LinkChanged(Link.SEARCHING))
+        assertEquals("nothing is heard now", 2, speaker.pieces.size)
+    }
+
+    @Test
+    fun `a new answer takes the place of the old one`() {
+        sound(7, 640)
+        sound(8, 640)
+        shell.played(7)
+        assertEquals(listOf("nova-7" to "stopped"), spoken())
+        assertEquals(listOf(7 to true, 7 to false, 8 to true), speaking())
+        assertTrue(shell.ownVoice.covers(clock.now + 60_000))
+    }
+
+    @Test
+    fun `a tick comes at its time,and a new one takes the place of the old one`() {
         effect(LensEffect.TickAt(6_000))
         effect(LensEffect.TickAt(9_000))
         later.pass(7_999)
@@ -127,19 +202,26 @@ class ShellTest {
     }
 
     @Test
-    fun `B2 no lock is held at rest`() {
+    fun `B2 the lock is held only while sound goes to the hub`() {
         shell.start(emptyMap())
-        assertEquals(0, locksHeld)
         startListening()
-        assertEquals(1, locksHeld)
+        assertEquals("nobody has spoken yet", 0, locksHeld)
         assertTrue(body.headOn)
+        shell.sending(true)
+        assertEquals(1, locksHeld)
+        shell.sending(false)
+        assertEquals(0, locksHeld)
 
+        shell.sending(true)
         effect(LensEffect.Microphone(false))
         microphoneFollows()
         assertEquals(0, locksHeld)
         assertFalse(body.headOn)
+        shell.sending(true)
+        assertEquals("too late", 0, locksHeld)
 
         startListening()
+        shell.sending(true)
         display(false)
         microphoneFollows()
         assertEquals(0, locksHeld)
@@ -269,6 +351,7 @@ class ShellTest {
         battery(30f)
         later.pass(5_000)
         startListening()
+        shell.sending(true)
         later.pass(60_000)
         effect(LensEffect.Microphone(false))
         microphoneFollows()

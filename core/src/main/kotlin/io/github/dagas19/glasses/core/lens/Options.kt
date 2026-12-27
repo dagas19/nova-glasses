@@ -18,10 +18,15 @@ private const val ANY = "any"
 
 internal const val BRIGHTEST = 15
 
-internal enum class Option(val shown: String) { FROM("From"), TO("Into"), SIZE("Text size"), BRIGHTNESS("Brightness") }
+internal enum class Option(val shown: String) {
+    NOVA("Nova"), FROM("From"), TO("Into"), SIZE("Text size"), BRIGHTNESS("Brightness")
+}
 
 /** What the wearer can set on the glasses. */
 internal class Options(saved: Map<String, String>) {
+    /** Nova is listened for by her name. */
+    var nova = saved["nova"] != "off"
+        private set
     private var from = saved["from"]?.takeIf { it in languages } ?: ANY
     private var to = saved["to"]?.takeIf { it in languages } ?: "en"
     var size = saved["captionSize"]?.toIntOrNull()?.let(CaptionSize::near) ?: CaptionSize.NORMAL
@@ -35,6 +40,7 @@ internal class Options(saved: Map<String, String>) {
     val read get() = to
 
     fun shown(o: Option): String = when (o) {
+        Option.NOVA -> if (nova) "On" else "Off"
         Option.FROM -> languages[from] ?: "Any language"
         Option.TO -> toShown
         Option.SIZE -> size.shown
@@ -42,6 +48,7 @@ internal class Options(saved: Map<String, String>) {
     }
 
     fun save(o: Option): LensEffect.Save = when (o) {
+        Option.NOVA -> LensEffect.Save("nova", if (nova) "on" else "off")
         Option.FROM -> LensEffect.Save("from", from)
         Option.TO -> LensEffect.Save("to", to)
         Option.SIZE -> LensEffect.Save("captionSize", size.size.toInt().toString())
@@ -51,7 +58,8 @@ internal class Options(saved: Map<String, String>) {
     /** One [step] on, 1 or -1. False at the end of the scale. */
     fun change(o: Option, step: Int): Boolean {
         when (o) {
-            Option.FROM -> from = neighbour(listOf(ANY) + languages.keys, from, step) ?: return false
+            Option.NOVA -> nova = neighbour(listOf(false, true), nova, step) ?: return false
+            Option.FROM -> from =neighbour(listOf(ANY) + languages.keys, from, step) ?: return false
             Option.TO -> to = neighbour(languages.keys.toList(), to, step) ?: return false
             Option.SIZE -> size = neighbour(CaptionSize.entries, size, step) ?: return false
             Option.BRIGHTNESS -> brightness = neighbour((1..BRIGHTEST).toList(), brightness, step) ?: return false

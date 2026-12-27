@@ -17,20 +17,20 @@ private const val PICK = "Tap to change"
 private const val CHANGE = "Tap when done"
 private const val HELLO = "Hello."
 private const val THREE = "Tap to begin"
-private const val TEXT = "Tap for the next page"
+private const val TEXT = "Tap for more"
 private const val MARK = "mark"
-private const val OFF = "off"
+private const val REST = "rest"
 
 class MovesTest {
     private val long = "word ".repeat(80)
 
     /** From, the way there, then what tap, double tap, forward, back and long press lead to. */
     private val table: List<Pair<() -> Wearer, List<String>>> = listOf(
-        { Wearer(emptyMap()) } to listOf(THREE, OFF, THREE, MARK, MARK),
+        { Wearer(emptyMap()) } to listOf(THREE, REST, THREE, MARK, MARK),
         { Wearer(emptyMap()).apply { does(Move.TAP) } } to listOf(HOME, HELLO, MARK, HELLO, MARK),
-        { Wearer() } to listOf(MARK, OFF, READY, MARK, MARK),
-        { Wearer().apply { card(long) } } to listOf(TEXT, OFF, READY, MARK, MARK),
-        { Wearer().apply { card(long); does(Move.TAP) } } to listOf("Page 2 of 4", HOME, MARK, MARK, MARK),
+        { Wearer() } to listOf(MARK, REST, READY, MARK, MARK),
+        { Wearer().apply { card(long) } } to listOf(TEXT, REST, READY, MARK, MARK),
+        { Wearer().apply { card(long); does(Move.TAP) } } to listOf("Page 2 of 5", HOME, MARK, MARK, MARK),
         { Wearer().apply { card("Hi"); does(Move.TAP) } } to listOf(MARK, HOME, MARK, MARK, MARK),
         { Wearer().apply { does(Move.FORWARD) } } to listOf(RUNNING, HOME, STATUS, HOME, MARK),
         { Wearer(link = Link.NOT_PAIRED).apply { does(Move.FORWARD) } } to listOf(MARK, HOME, STATUS, HOME, MARK),
@@ -67,7 +67,7 @@ class MovesTest {
                         w.after(700)
                         assertEquals(place, before, w.scene)
                     }
-                    OFF -> assertFalse(place, w.displayOn)
+                    REST -> assertTrue(place, w.dim)
                     HOME -> assertTrue("$place: ${w.words}", w.atHome)
                     else -> assertTrue("$place: ${w.words}", w.scene.has(leadsTo))
                 }
@@ -78,20 +78,30 @@ class MovesTest {
     @Test
     fun `with the lens off only a tap does something, and it only wakes`() {
         for (move in Move.entries - Move.TAP) {
-            val w = Wearer().apply { does(Move.DOUBLE_TAP, move) }
+            val w = Wearer().apply { display(false); does(move) }
             assertFalse("$move", w.displayOn)
         }
-        val w = Wearer().apply { does(Move.DOUBLE_TAP, Move.TAP) }
+        val w = Wearer().apply { display(false); does(Move.TAP) }
         assertTrue(w.displayOn)
         assertTrue(w.words, w.scene.has(READY))
-        assertEquals(0, w.microphoneOpened)
+        assertTrue(w.listens.none { it.on && it.captions })
     }
 
     @Test
     fun `waking lands on what was in use in the last 10 minutes`() {
-        val soon = threePeople().apply { does(Move.TAP); after(25_000); after(500_000); does(Move.TAP) }
+        val soon = threePeople().apply { does(Move.TAP); display(false); after(500_000); does(Move.TAP) }
         assertTrue(soon.words, soon.scene.has(PAUSED) && soon.scene.has("I can drive"))
-        val late = threePeople().apply { does(Move.TAP); after(25_000); after(700_000); does(Move.TAP) }
+        val late = threePeople().apply { does(Move.TAP); display(false); after(700_000); does(Move.TAP) }
+        assertTrue(late.words, late.scene.has(READY))
+    }
+
+    @Test
+    fun `a paused talk rests at Home and waits 10 minutes behind the next swipe`() {
+        val soon = threePeople().apply { does(Move.TAP); after(500_000) }
+        assertTrue(soon.words, soon.atHome && soon.dim)
+        soon.does(Move.FORWARD)
+        assertTrue(soon.words, soon.scene.has(PAUSED) && soon.scene.has("I can drive"))
+        val late = threePeople().apply { does(Move.TAP); after(700_000); does(Move.FORWARD) }
         assertTrue(late.words, late.scene.has(READY))
     }
 

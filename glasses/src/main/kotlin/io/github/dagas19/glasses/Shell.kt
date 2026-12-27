@@ -9,6 +9,8 @@ import io.github.dagas19.glasses.core.lens.Scene
 import io.github.dagas19.glasses.core.link.HubEvent
 import io.github.dagas19.glasses.core.link.HubLine
 import io.github.dagas19.glasses.core.link.Link
+import io.github.dagas19.glasses.core.wire.Got
+import io.github.dagas19.glasses.core.wire.Listen
 import io.github.dagas19.glasses.core.wire.Log
 import io.github.dagas19.glasses.core.wire.State
 import io.github.dagas19.glasses.core.wire.ToHub
@@ -17,6 +19,8 @@ import io.github.dagas19.glasses.power.Hold
 import io.github.dagas19.glasses.power.Later
 import io.github.dagas19.glasses.power.Power
 import io.github.dagas19.glasses.power.PowerLog
+import io.github.dagas19.glasses.speaker.OwnVoice
+import io.github.dagas19.glasses.speaker.Speaker
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -26,12 +30,15 @@ interface Body {
     fun draw(scene: Scene)
 
     /** Comes back as [LensEvent.Display] when it is so. */
-    fun display(on: Boolean)
+    fun lightUp()
 
     fun brightness(level: Float)
 
     /** Comes back as [LensEvent.Microphone] when it is so. */
     fun microphone(open: Boolean)
+
+    /** True = the microphone closes by itself after 2 minutes without a voice. */
+    fun closeWhenQuiet(on: Boolean)
 
     fun headSensor(on: Boolean)
 
@@ -44,6 +51,7 @@ interface Body {
 class Shell(
     private val lens: Lens,
     private val body: Body,
+    private val speaker: Speaker,
     private val power: Power,
     private val powerLog: PowerLog,
     private val later: Later,
@@ -64,6 +72,12 @@ class Shell(
     private var network = false
     private var lineLink = Link.SEARCHING
     private var shownLink: Link? = null
+
+    val ownVoice = OwnVoice()
+
+    /** The number of the answer that is heard now, and of the last one that was over. */
+    private var speaking: Int? = null
+    private var over: Int? = null
 
     var shown = Scene()
         private set
@@ -117,13 +131,50 @@ class Shell(
 
     fun log(what: String, data: JsonObject) = send(Log(clock(), what, data))
 
+    /** The microphone's sound goes to the hub from now on, or it stopped because nobody speaks. */
+    fun sending(on: Boolean) {
+        if (on && listening) power.take(Hold.SOUND) else power.drop(Hold.SOUND)
+    }
+
+    /** All of this answer was heard. */
+    fun played(number: Int) {
+        if (number == speaking) endAnswer(number, "spoken")
+    }
+
     private fun fromHub(e: HubEvent) {
-        if (e is HubEvent.LinkChanged) {
-            lineLink = e.link
-            tellLink()
-        } else {
-            on(LensEvent.FromHub(e, clock()))
+        when (e) {
+            is HubEvent.LinkChanged -> {
+                // The rest will not come: what is there is played to its end, and then the microphone is heard again.
+                if (lineLink == Link.CONNECTED && e.link != Link.CONNECTED) speaking?.let { speaker.play(it, ShortArray(0)) }
+                lineLink = e.link
+                tellLink()
+            }
+            is HubEvent.Sound -> play(e)
+            else -> on(LensEvent.FromHub(e, clock()))
         }
+    }
+
+    private fun play(e: HubEvent.Sound) {
+        if (e.number == over) return
+        if (e.number != speaking) {
+            speaking?.let { endAnswer(it, "stopped") }
+            speaking = e.number
+            ownVoice.begins()
+            on(LensEvent.Speaking(e.number, true, clock()))
+        }
+        speaker.play(e.number, e.pcm)
+    }
+
+    private fun endAnswer(number: Int, how: String) {
+        if (number == over) return
+        over = number
+        if (number == speaking) {
+            speaking = null
+            speaker.stop()
+            ownVoice.ends(clock())
+        }
+        send(Got("nova-$number", how, clock()))
+        on(LensEvent.Speaking(number, false, clock()))
     }
 
     private fun tellLink() {
@@ -158,9 +209,13 @@ class Shell(
 
     private fun carryOut(effect: LensEffect) {
         when (effect) {
-            is LensEffect.Send -> send(effect.message)
+            is LensEffect.Send -> {
+                (effect.message as? Listen)?.let { body.closeWhenQuiet(it.captions) }
+                send(effect.message)
+            }
             is LensEffect.Microphone -> if (effect.open) openMicrophone() else body.microphone(false)
-            is LensEffect.Display -> body.display(effect.on)
+            is LensEffect.LightUp -> body.lightUp()
+            is LensEffect.StopSpeaking -> endAnswer(effect.id, "stopped")
             is LensEffect.Brightness -> body.brightness(effect.level)
             is LensEffect.Save -> body.save(effect.name, effect.value)
             is LensEffect.TickAt -> tickAt(effect.atMs)
@@ -197,7 +252,7 @@ class Shell(
 
     private fun microphoneChanged(open: Boolean) {
         listening = open
-        if (open) power.take(Hold.CAPTIONS) else power.drop(Hold.CAPTIONS)
+        if (!open) power.drop(Hold.SOUND)
         body.headSensor(open)
     }
 

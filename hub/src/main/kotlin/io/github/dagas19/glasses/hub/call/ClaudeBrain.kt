@@ -9,7 +9,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Keeps one Claude Code program running, because starting it takes seconds. The talk goes on from request to request.
+ * Keeps one Claude Code program running from request to request, so that the talk goes on. After [FORGET_MS] without a
+ * request the program ends and with it the talk: a stranger must not hear about earlier requests.
  * All work and all events run on [worker].
  */
 class ClaudeBrain internal constructor(
@@ -17,7 +18,7 @@ class ClaudeBrain internal constructor(
     private val now: () -> ZonedDateTime,
     private val start: Start,
 ) : Brain {
-    constructor(worker: Worker, model: String = "haiku") : this(worker, ZonedDateTime::now, claudeCode(model))
+    constructor(worker: Worker, model: String = "sonnet") : this(worker, ZonedDateTime::now, claudeCode(model))
 
     private class Turn(val request: String, val out: (BrainEvent) -> Unit) {
         var limit: Waiting? = null
@@ -32,11 +33,15 @@ class ClaudeBrain internal constructor(
 
     /** What the program works on. After a stop it is still this one until the program says it ended. */
     private var working: Turn? = null
-    private var pauseMs = SHORTEST_PAUSE_MS
+    private var forgetting: Waiting? = null
     private var closed = false
 
-    init {
-        worker.run(::launch)
+    /** The program starts while the request is still being spoken. */
+    override fun getReady() = worker.run {
+        if (!closed) {
+            if (program == null) launch()
+            forgetLater()
+        }
     }
 
     override fun ask(request: String, out: (BrainEvent) -> Unit) = worker.run {
@@ -44,6 +49,16 @@ class ClaudeBrain internal constructor(
             drop()
             asked = Turn(request, out).also(::watch)
             next()
+            forgetLater()
+        }
+    }
+
+    private fun forgetLater() {
+        forgetting?.cancel()
+        forgetting = worker.after(FORGET_MS) {
+            if (working != null) return@after forgetLater()
+            program?.close()
+            program = null
         }
     }
 
@@ -51,6 +66,7 @@ class ClaudeBrain internal constructor(
 
     override fun close() = worker.run {
         closed = true
+        forgetting?.cancel()
         asked?.limit?.cancel()
         working?.limit?.cancel()
         asked = null
@@ -83,13 +99,8 @@ class ClaudeBrain internal constructor(
             }
             program = started
         } catch (_: IOException) {
-            launchLater()
+            // The next request tries again, and says so when it is still missing.
         }
-    }
-
-    private fun launchLater() {
-        worker.after(pauseMs) { if (program == null && !closed) launch() }
-        pauseMs = minOf(pauseMs * 2, LONGEST_PAUSE_MS)
     }
 
     private fun read(text: String) {
@@ -103,7 +114,6 @@ class ClaudeBrain internal constructor(
         }
         if (line.isEnd) {
             working = null
-            if (turn.spoke) pauseMs = SHORTEST_PAUSE_MS
             end(turn, if (turn.spoke && !line.failed) BrainEvent.Done else BrainEvent.Failed(textFor(turn.error)))
             next()
         }
@@ -111,7 +121,6 @@ class ClaudeBrain internal constructor(
 
     private fun gone() {
         program = null
-        launchLater()
         working?.let { end(it, BrainEvent.Failed(GONE)) }
         working = null
         next()
@@ -128,7 +137,6 @@ class ClaudeBrain internal constructor(
             working = null
             program?.close()
             program = null
-            launch()
         }
         end(turn, BrainEvent.Failed(SLOW))
         next()
@@ -149,8 +157,7 @@ class ClaudeBrain internal constructor(
     companion object {
         /** The longest wait for the first word, and from one word to the next. */
         const val SILENCE_MS = 10_000L
-        const val SHORTEST_PAUSE_MS = 1_000L
-        const val LONGEST_PAUSE_MS = 60_000L
+        const val FORGET_MS = 120_000L
 
         const val SLOW = "The answer takes too long. Please ask again."
         const val GONE = "Claude stopped on the Mac. Please ask again."

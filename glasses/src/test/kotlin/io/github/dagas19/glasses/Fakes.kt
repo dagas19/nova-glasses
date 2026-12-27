@@ -9,6 +9,7 @@ import io.github.dagas19.glasses.mic.PIECE_MS
 import io.github.dagas19.glasses.mic.Recorder
 import io.github.dagas19.glasses.mic.Recorders
 import io.github.dagas19.glasses.power.Later
+import io.github.dagas19.glasses.speaker.Speaker
 import kotlinx.serialization.json.JsonObject
 
 /** Runs work when a test moves the clock. */
@@ -51,8 +52,8 @@ class FakeBody : Body {
         drawn += scene
     }
 
-    override fun display(on: Boolean) {
-        calls += "display $on"
+    override fun lightUp() {
+        calls += "light up"
     }
 
     override fun brightness(level: Float) {
@@ -61,6 +62,10 @@ class FakeBody : Body {
 
     override fun microphone(open: Boolean) {
         microphoneWanted = open
+    }
+
+    override fun closeWhenQuiet(on: Boolean) {
+        calls += "close when quiet $on"
     }
 
     override fun headSensor(on: Boolean) {
@@ -76,7 +81,22 @@ class FakeBody : Body {
     }
 }
 
-/** One piece from the fake microphone: every sample of a channel has the value of that channel. */
+/** Remembers the pieces of each number. The test says when they were played. */
+class FakeSpeaker : Speaker {
+    val pieces = mutableListOf<Pair<Int, Int>>()
+    var stops = 0
+        private set
+
+    override fun play(number: Int, pcm: ShortArray) {
+        pieces += number to pcm.size
+    }
+
+    override fun stop() {
+        stops++
+    }
+}
+
+/** One piece from the fake microphone:every sample of a channel has the value of that channel. */
 fun flat(way: MicWay, values: (channel: Int) -> Int) =
     ShortArray(way.pieceSize) { values(it % way.channels).toShort() }
 
@@ -124,6 +144,11 @@ class FakeEarOut : EarOut {
     val quiets = mutableListOf<Quiet>()
     val states = mutableListOf<Pair<Boolean, String?>>()
     val logs = mutableListOf<JsonObject>()
+    val sending = mutableListOf<Boolean>()
+
+    override fun sending(on: Boolean) {
+        sending += on
+    }
 
     override fun sound(pcm: ShortArray, atMs: Long) {
         sounds += atMs to pcm

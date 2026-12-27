@@ -2,11 +2,12 @@ package io.github.dagas19.glasses.core.lens
 
 import io.github.dagas19.glasses.core.link.Link
 import io.github.dagas19.glasses.core.wire.Trouble
+import io.github.dagas19.glasses.core.wire.Weather
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Every screen of v0.1, reached the way a wearer reaches it. */
+/** Every screen, reached the way a wearer reaches it. */
 val allScreens: Map<String, () -> Wearer> = linkedMapOf(
     "01-hello-not-linked" to { Wearer(emptyMap(), Link.NOT_PAIRED) },
     "02-hello-connected" to { Wearer(emptyMap()) },
@@ -56,7 +57,22 @@ val allScreens: Map<String, () -> Wearer> = linkedMapOf(
     "34-captions-small" to { threePeople(CaptionSize.SMALL) },
     "35-captions-large" to { threePeople(CaptionSize.LARGE) },
     "36-move-heard" to { Wearer().apply { does(Move.BACK) } },
-    "37-lens-off" to { Wearer().apply { does(Move.DOUBLE_TAP) } },
+    "37-lens-off" to { Wearer().apply { display(false) } },
+    "38-home-no-temperature" to { Wearer().apply { after(2 * 3_600_000) } },
+    "39-home-cold-without-nova" to { Wearer(withoutNova).apply { hub(Weather(-12)) } },
+    "40-nova-asking" to { Wearer().apply { nova(1, "") } },
+    "41-nova-answering" to { Wearer().apply { nova(1, "It is 11:20 in Tokyo"); speaking(1, true) } },
+    "42-nova-answered" to { Wearer().apply { nova(1, "It is 11:20 in Tokyo.", done = true) } },
+    "43-nova-long" to { Wearer().apply { nova(1, LONG, done = true, ask = LONG) } },
+    "44-nova-over-captions" to { threePeople().apply { nova(1, "It is 11:20 in Tokyo.", done = true) } },
+    "45-captions-small-full" to { fast(CaptionSize.SMALL) },
+    "46-captions-large-full" to { fast(CaptionSize.LARGE) },
+    "47-captions-large-notice" to { fast(CaptionSize.LARGE).apply { link(Link.NO_WIFI); after(2_100) } },
+    "48-captions-small-notice" to { fast(CaptionSize.SMALL).apply { link(Link.NO_WIFI); after(2_100) } },
+    "49-status-charging" to { Wearer().apply { does(Move.FORWARD, Move.FORWARD); tell(LensEvent.Battery(100, 30f, true, now)) } },
+    "50-translate-ready-engine-trouble" to {
+        Wearer().apply { does(Move.FORWARD); hub(Trouble("engine_limit", "Translation is out of credit.")) }
+    },
 )
 
 private const val TABLE = "The table is booked for seven. Ask for the one by the window."
@@ -79,7 +95,9 @@ internal fun threePeople(size: CaptionSize = CaptionSize.NORMAL) = Wearer(welcom
 
 private fun Wearer.ride() = line(3, 3, "", "I can drive. Who else needs a ride?", open = false)
 
-private fun tooFast() = threePeople().apply {
+private fun tooFast() = fast(CaptionSize.NORMAL)
+
+private fun fast(size: CaptionSize) = threePeople(size).apply {
     val said = listOf("Me.", "Me too, and my brother comes with us.", "Then we need two cars.", "Fine, I will ask Leo for his.", "Call him now, please.")
     ride()
     said.forEachIndexed { i, text ->
@@ -122,9 +140,34 @@ class ScreensTest {
         for ((name, wearer) in allScreens) {
             val w = wearer()
             assertEquals(name, w.microphoneOpen, w.scene.waves)
-            val word = w.scene.texts.map { it.text }.singleOrNull { it in setOf("Translating", "Waiting", "Listening") }
-            assertEquals(name, w.microphoneOpen, word != null)
+            val word = w.scene.texts.map { it.text }.singleOrNull { it in setOf("Translating", "Waiting", "Listening", "Say \"Nova\"") }
+            if (!w.microphoneOpen) assertEquals(name, null, word)
+            if (w.scene.has("Tap to pause") || w.atHome) assertEquals(name, w.microphoneOpen, word != null)
             if (w.scene.has("No translation now.") || w.scene.has("No connection.")) assertEquals(name, "Listening", word)
+        }
+    }
+
+    @Test
+    fun `no word touches the wave`() {
+        for ((name, wearer) in allScreens) {
+            val scene = wearer().scene
+            val wave = scene.wave ?: continue
+            for (text in scene.texts.filter { it.y == Look.FLOOR }) {
+                val end = text.x + letters.width(text.text, text.size)
+                val clear = end <= wave.points.first().x - 8 || text.x >= wave.points.last().x + 8
+                assertTrue("$name: '${text.text}' ${text.x} to $end", clear)
+            }
+        }
+    }
+
+    @Test
+    fun `time, temperature and battery stand on every screen, once`() {
+        for ((name, wearer) in allScreens - "37-lens-off" - "38-home-no-temperature") {
+            val w = wearer()
+            for (part in listOf("10:24", "°", " %")) {
+                val found = w.scene.texts.filter { part in it.text && (it.y == Look.TOP || w.atHome) }
+                assertEquals("$name: $part", 1, found.size)
+            }
         }
     }
 

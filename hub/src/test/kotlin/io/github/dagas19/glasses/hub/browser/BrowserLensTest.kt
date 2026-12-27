@@ -75,19 +75,61 @@ class BrowserLensTest {
     }
 
     @Test
-    fun `display, brightness and saving are done by the page`() {
+    fun `brightness and saving are done by the page`() {
         val got = Got("card-7", "shown", 5)
-        val lens = onMove(
-            Move.BACK,
-            LensEffect.Display(false), LensEffect.Brightness(0.5f), LensEffect.Save("size", "32"), LensEffect.Send(got),
-        )
+        val lens = onMove(Move.BACK, LensEffect.Brightness(0.5f), LensEffect.Save("size", "32"), LensEffect.Send(got))
         withPage(lens, links) {
             say("""{"t":"move","move":"BACK"}""")
-            assertEquals("""{"t":"display","on":false}""", next("display").toString())
             assertEquals("""{"t":"brightness","level":0.5}""", next("brightness").toString())
             assertEquals("""{"t":"save","name":"size","value":"32"}""", next("save").toString())
-            until { lens.events().filterIsInstance<LensEvent.Display>().map { it.on } == listOf(true, false) }
-            assertEquals(listOf(stop, got), links.messages)
+            until { links.messages == listOf(stop, got) }
+        }
+    }
+
+    private fun spoken() = links.messages.filterIsInstance<Got>().map { it.id to it.how }
+
+    private fun AnsweringLens.speaking() = events().filterIsInstance<LensEvent.Speaking>().map { it.id to it.on }
+
+    @Test
+    fun `the end of an answer is told once, also when it had no sound`() {
+        val lens = lens()
+        withPage(lens, links) {
+            until { links.connected.size == 1 }
+            val link = links.connected.single()
+            link.sound(7, ShortArray(640))
+            link.sound(7, ShortArray(0))
+            link.sound(7, ShortArray(0))
+            link.sound(8, ShortArray(0))
+            until { lens.speaking().size == 4 }
+            assertEquals(listOf(7 to true, 7 to false, 8 to true, 8 to false), lens.speaking())
+            assertEquals(listOf("nova-7" to "spoken", "nova-8" to "spoken"), spoken())
+        }
+    }
+
+    @Test
+    fun `a stopped answer is told once`() {
+        val lens = onMove(Move.TAP, LensEffect.StopSpeaking(7))
+        withPage(lens, links) {
+            until { links.connected.size == 1 }
+            links.connected.single().sound(7, ShortArray(640))
+            say("""{"t":"move","move":"TAP"}""")
+            until { lens.speaking() == listOf(7 to true, 7 to false) }
+            links.connected.single().sound(7, ShortArray(0))
+            links.connected.single().sound(8, ShortArray(0))
+            until { spoken().size == 2 }
+            assertEquals(listOf("nova-7" to "stopped", "nova-8" to "spoken"), spoken())
+        }
+    }
+
+    @Test
+    fun `a saved talk ends when only the name is listened for`() {
+        val name = Listen(true, emptyList(), "en", captions = false)
+        val lens = onMove(Move.TAP, LensEffect.Send(name))
+        withPage(lens, links) {
+            say("""{"t":"sample","play":true}""")
+            say("""{"t":"move","move":"TAP"}""")
+            until { lens.microphones() == listOf(true to null, false to null) }
+            until { links.messages == listOf(stop, sampleTalk, stop) }
         }
     }
 

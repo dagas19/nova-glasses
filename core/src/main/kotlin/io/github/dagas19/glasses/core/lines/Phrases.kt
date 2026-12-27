@@ -22,10 +22,17 @@ internal class Phrase(val mark: String?, val kind: WordKind, val from: Long) {
         if (w.fromMs != null && w.toMs != null && w.text.any(Char::isLetterOrDigit)) times += w.fromMs to w.toMs
     }
 
+    private val ended get() = src.trimEnd().lastOrNull() in SENTENCE_ENDS
+
     fun takes(w: Word): Boolean = w.mark == mark && w.kind == kind && when (kind) {
-        WordKind.AS_IS -> src.trimEnd().lastOrNull() !in SENTENCE_ENDS && (w.fromMs ?: to) - to < PAUSE_MS
+        WordKind.AS_IS -> mayGoOn(w.fromMs ?: to)
         else -> dst.isEmpty()
     }
+
+    fun mayGoOn(at: Long) = !ended && at - to < PAUSE_MS
+
+    /** Both are parts of one sentence. */
+    fun goesOnIn(next: Phrase) = next.mark == mark && mayGoOn(next.from)
 
     private companion object {
         val SENTENCE_ENDS = setOf('.', '?', '!', '…', '。', '？', '！')

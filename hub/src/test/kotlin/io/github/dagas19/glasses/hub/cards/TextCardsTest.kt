@@ -11,6 +11,7 @@ import io.github.dagas19.glasses.hub.Hub
 import io.github.dagas19.glasses.hub.LensLink
 import io.github.dagas19.glasses.hub.fake.FakeLink
 import io.github.dagas19.glasses.hub.fake.FakeTimer
+import io.github.dagas19.glasses.hub.fake.hubWithoutNova
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -25,7 +26,7 @@ class TextCardsTest {
     private val cards = TextCards(clock) { hub.sendToAll(it) }
 
     init {
-        hub = Hub(cards, FakeTimer()) { FakeTalkSession(it) }
+        hub = hubWithoutNova(cards, FakeTimer()) { FakeTalkSession(it) }
     }
 
     private val glasses = FakeLink("g1")

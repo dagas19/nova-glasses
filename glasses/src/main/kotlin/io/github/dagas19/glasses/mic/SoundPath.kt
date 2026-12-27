@@ -17,6 +17,7 @@ class SoundPath(private val way: MicWay, startMs: Long, private val out: SoundOu
     private class Piece(val pcm: ShortArray, val atMs: Long)
 
     private val gate = VoiceGate()
+    private val louder = Louder()
     private val kept = ArrayDeque<Piece>()
     private var lastVoice = startMs
 
@@ -26,11 +27,15 @@ class SoundPath(private val way: MicWay, startMs: Long, private val out: SoundOu
     var quietMs = 0L
         private set
 
+    var sent = 0L
+        private set
+
     fun piece(samples: ShortArray, atMs: Long) {
         val raw = split(samples)
         if (raw.size == MICROPHONES) out.raw(raw, atMs)
-        val pcm = average(raw)
-        if (gate.hasVoice(pcm)) {
+        val heard = average(raw)
+        val pcm = louder.make(heard)
+        if (gate.hasVoice(heard)) {
             lastVoice = atMs + PIECE_MS
             tellAtMs = TELL_EVERY_MS
         }
@@ -39,6 +44,7 @@ class SoundPath(private val way: MicWay, startMs: Long, private val out: SoundOu
         kept += Piece(pcm, atMs)
         if (quietMs <= SEND_ON_MS) {
             kept.forEach { out.sound(it.pcm, it.atMs) }
+            sent += kept.size
             kept.clear()
         } else if (kept.size > KEEP_PIECES) {
             kept.removeFirst()
@@ -54,13 +60,13 @@ class SoundPath(private val way: MicWay, startMs: Long, private val out: SoundOu
         ShortArray(samples.size / way.channels) { samples[it * way.channels + way.raw[i]] }
     }
 
-    /** All microphones together, brought down to 16 kHz. */
-    private fun average(raw: Array<ShortArray>): ShortArray {
+    /** All microphones together, brought down to 16 kHz. Not rounded: a quiet voice is only a few steps high. */
+    private fun average(raw: Array<ShortArray>): FloatArray {
         val step = way.rate / SOUND_RATE
-        return ShortArray(raw[0].size / step) { at ->
+        return FloatArray(raw[0].size / step) { at ->
             var sum = 0
             for (channel in raw) for (i in 0 until step) sum += channel[at * step + i]
-            (sum / (raw.size * step)).toShort()
+            sum.toFloat() / (raw.size * step)
         }
     }
 

@@ -41,10 +41,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import io.github.dagas19.glasses.core.wire.Frame as WireFrame
 
 const val LINE_PORT = 8481
@@ -114,7 +116,7 @@ private class Door(
             session.send(Frame.Text(Bye(refusal ?: "wrong_key").toJson()))
             return goodbye(session)
         }
-        val link = GlassesLink(hello.id, session, time.wait)
+        val link = GlassesLink(hello.id, session, time)
         link.send(Welcome(minOf(hello.v[1], NEWEST), "hub", listOf("pcm16", "places", "text")))
         log("${link.id}: connected, app ${hello.app.asName()}")
         links.came(link)
@@ -130,6 +132,7 @@ private class Door(
     private suspend fun talk(session: WebSocketSession, link: GlassesLink) = coroutineScope {
         val reading = launch { while (true) read(link, next(session) ?: break) }
         val writing = launch { link.write() }
+        val speaking = launch { link.speak() }
         val pinging = launch { link.ping() }
         select {
             reading.onJoin {}
@@ -141,7 +144,7 @@ private class Door(
                 }
             }
         }
-        withContext(NonCancellable) { listOf(reading, writing, pinging).forEach { it.cancelAndJoin() } }
+        withContext(NonCancellable) { listOf(reading, writing, speaking, pinging).forEach { it.cancelAndJoin() } }
     }
 
     private suspend fun firstText(session: WebSocketSession): String? = coroutineScope {
@@ -185,9 +188,9 @@ private class Door(
                 link.display(m.display)
                 log("${link.id}: display ${m.display}, battery ${m.battery} %, ${m.temp} C, charging ${m.charging}")
             }
-            is Log -> log("${link.id}: ${m.what.asName()} at ${m.at} ${detailsOf(m.data)}")
+            is Log -> log("${link.id}: ${m.what.asName()} at ${m.at} ${detailsOf(m)}")
             is Listen -> {
-                link.listens(m.on)
+                link.listens(m.on && m.captions)
                 links.message(link, m)
             }
             is Hello, is PairRequest, is Pong -> Unit
@@ -221,16 +224,25 @@ private class Door(
         /** The texts that the glasses app writes itself: what it runs on, and why something failed. */
         private val OWN_TEXTS = setOf("app", "model", "system", "way", "refused", "failed", "limit", "text")
 
+        /** What the system of the glasses says when they are put on or taken off. */
+        private val WORN_TEXTS = setOf("name", "value", "type")
+
         /** Null when the connection is over, for whatever reason. */
         private suspend fun next(session: WebSocketSession): Frame? = session.incoming.receiveCatching().getOrNull()
 
-        /** Free text could hold spoken words, so only names, numbers and [OWN_TEXTS] go to the log. */
+        /** Free text could hold spoken words, so only names, numbers, [OWN_TEXTS] and [WORN_TEXTS] go to the log. */
         private fun String.asName() = takeIf(NAME::matches) ?: "?"
 
-        private fun detailsOf(data: Map<String, JsonElement>) = data.entries.mapNotNull { (name, value) ->
-            val shown = if (name in OWN_TEXTS) value.onOneRow() else numberOf(value)
+        private fun detailsOf(m: Log) = m.data.entries.mapNotNull { (name, value) ->
+            val isText = name in OWN_TEXTS || m.what == "worn" && name in WORN_TEXTS
+            val shown = if (isText) value.onOneRow() else numberOf(value) ?: numbersOf(value)
             shown?.let { "${name.asName()}=$it" }
         }.joinToString()
+
+        private fun numbersOf(value: JsonElement): List<Int>? {
+            val numbers = (value as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { one -> !one.isString }?.intOrNull }
+            return numbers?.filterNotNull()?.takeIf { it.size == numbers.size }
+        }
 
         /** Nothing in it can start a new row or steer the terminal. */
         private fun JsonElement.onOneRow() = toString().filter { it in ' '..'~' }.take(MOST_LETTERS)
